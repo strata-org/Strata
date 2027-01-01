@@ -23,7 +23,6 @@ private def splitSource (client : Program) : Except Strata.Message Program := do
   -- Keep the first error's source location, as the elaboration's own refusals do.
   if let (md, _) :: _ := errors then
     throw (md.toDiagnosticF ("\n".intercalate (errors.map Prod.snd)))
-  let client := omitHeapQuantifiedAssumptions client
   (PerField.checkHeapFunctionScope client).mapError Strata.Message.fromString
   -- The layout calculation needs the allocator's parameter modes. Calls to it are
   -- expanded by `PerField.lowerDecl` into a choice followed by the concrete mark.
@@ -90,8 +89,6 @@ def perFieldModelPhase : PipelinePhase where
       ((Hosting.checkLayoutFactory factory output).mapError Strata.Message.fromString)
     -- Reject name collisions and malformed component layouts even in a custom pipeline.
     let checked ← Transform.liftDiag (typeCheckProgram output moreFns)
-    if client.decls.any omitsHeapAssumption then
-      Transform.incrementStat Hosting.omittedAssumptionKey
     modify fun state => { state with heapLayoutApplied := true }
     Transform.recollectIdentPrefixes prog (pure (true, checked))
   maintainsIdentPrefixes := true

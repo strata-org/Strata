@@ -31,6 +31,8 @@ procedure p() returns (b: bool)
 //              ^ error: expected 'Foo', got 'int'
   true
 };
+// current cortex-resolve: missing L7 error: expected 'Foo', got 'int'
+// current cortex-resolve: extra L1 error: procedure p: expression 7 has type int, expected $AnyComposite: Impossible to unify int with $AnyComposite.
 #end
 
 /-! ## 2. A procedure-output tuple coerces PER POSITION, covariantly.
@@ -67,6 +69,13 @@ procedure p() opaque {
   assign q5, var n := f();
   check m == 1
 };
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L16 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L16 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L16 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## 3. Only in the SUBTYPE direction, and only per position.
@@ -96,4 +105,9 @@ procedure p2() opaque {
 //                     ^^^^^^^^ error: expected '(int, int, int, int)', got '(int, int, int)'
   check 1 == 1
 };
+// current cortex-resolve: missing L9 error: expected '(Dog2, int)', got '(Animal2, int)'
+// current cortex-resolve: missing L12 error: expected '(int, int)', got '(int, bool)'
+// current cortex-resolve: missing L14 error: expected '(int, int)', got '(int, int, int)'
+// current cortex-resolve: missing L17 error: expected '(int, int, int, int)', got '(int, int, int)'
+// current cortex-resolve: extra L1 error: procedure p2: the target y of the call of pair is declared with the type int, the output has the type bool
 #end

@@ -14,12 +14,15 @@ import all Strata.DL.Lambda.LExpr
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.Denote.LExprDenote
 import Strata.DL.Lambda.Denote.LConstDataProps
+import Strata.DL.Lambda.Denote.FactoryMapProps
 import Strata.DL.Lambda.Denote.LExprDenoteConsts
 import all Strata.DL.Lambda.Denote.LExprDenoteProps
 import Strata.DL.Lambda.Denote.LExprAnnotated
-import Strata.DL.Lambda.FactoryProps
+public import Strata.DL.Lambda.FactoryProps
+public import Strata.DL.Lambda.LExprEvalAnnotateProps
 import Strata.DL.Lambda.LTyProps
 import Strata.Util.ListMapProps
+import all Strata.DL.Lambda.LExprRenameOps
 import all Strata.DL.Lambda.Denote.Assumptions
 public import Strata.DL.Lambda.Denote.LExprSemanticsConsistent
 import all Strata.DL.Lambda.Denote.LExprSemanticsConsistent
@@ -36,7 +39,8 @@ conditions under which evaluation preserves denotation (`FactoryG.EvalSoundWF`).
 
 Key theorems: `dataLitsResult_denote`, `dataLitsPost_denote`, `dataLitsPost_hasTypeA`,
 `interpConsistentEval_dataLitsEval`, `dataLitsFunc_wf`, `extendDataLits_wf`,
-`extendDataLits_constrsNotBool`, `extendDataLits_evalSoundWF`.
+`extendDataLits_constrsNotBool`, `extendDataLits_evalSoundWF`,
+`extendDataLits_shortCircuitAnnotates`, `extendDataLits_bindsTo`.
 Key definitions: `Interp.extendDataLits`, `Interp.ofExtendDataLits`. -/
 
 namespace Core
@@ -185,7 +189,7 @@ private theorem decideChain_denote (hF : ConstrInterpConsistent tc op F)
       ∃ h' : LExpr.HasTypeA [] r τ,
         LExpr.denote (T := CoreLParams) tc op fv vt .nil r τ h' = LExpr.denote (T := CoreLParams) tc op fv vt .nil e τ h := by
   fun_induction decideChain F e with
-  | case1 m m' mk key mk' k t f hq ih | case2 m m' mk key mk' k t f hq ih =>
+  | case1 m m' q mk' k t f hq ih | case2 m m' q mk' k t f hq ih =>
     intro r hr τ h fv vt
     obtain ⟨hc, ht, hf⟩ := HasTypeA.ite_inv h
     obtain ⟨h', hd⟩ := ih hr (by assumption) fv vt
@@ -193,8 +197,11 @@ private theorem decideChain_denote (hF : ConstrInterpConsistent tc op F)
     rw [denote_ite .nil hc ht hf h]
     cases hc with
     | eq hkey hk =>
-      have hiff :=
-        LConst.eqlIn_sound hF key k (constVal_denote hkey fv vt) (constVal_denote hk fv vt) hq
+      obtain ⟨key, hkq, hq⟩ := Option.bind_eq_some_iff.1 hq
+      obtain ⟨hw, hty, hden⟩ := LExpr.toConst?_sound hkq hkey
+      have hkc := hty ▸ (.const hw : LExpr.HasTypeA [] (.const m key : LExprM CoreLParams) key.ty)
+      have hiff := LConst.eqlIn_sound hF key k
+        (hden tc op fv vt m hkc ▸ constVal_denote hkc fv vt) (constVal_denote hk fv vt) hq
       first
         | rw [denote_eq_true .nil hkey hk _ (hiff.2 rfl)]; rfl
         | rw [denote_eq_false .nil hkey hk _ (fun he => nomatch hiff.1 he)]; rfl
@@ -345,7 +352,7 @@ private theorem decideChain_hasTypeA (e : LExprM CoreLParams) :
     ∀ {r : LExprM CoreLParams}, decideChain F e = some r → ∀ {τ : LMonoTy},
       LExpr.HasTypeA [] e τ → LExpr.HasTypeA [] r τ := by
   fun_induction decideChain F e with
-  | case1 _ _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ _ t f _ ih =>
+  | case1 _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ t f _ ih =>
     intro r hr τ h
     obtain ⟨-, ht, hf⟩ := HasTypeA.ite_inv h
     first | exact ih hr ht | exact ih hr hf
@@ -409,20 +416,13 @@ private theorem dataLitsFunc_of_isConstr {f : LFunc CoreLParams} (h : f.isConstr
 /-- Under each name, `extendDataLits F` holds `dataLitsFunc F` of the function `F` holds. -/
 private theorem getElem_extendDataLits {n : String} (h : n ∈ extendDataLits F) :
     (extendDataLits F)[n]'h = dataLitsFunc F (F[n]'h) :=
-  Array.getElem_map ..
+  FactoryG.getElem_map h
 
 /-- `extendDataLits F` and `F` have the same constructors at every ground signature. -/
 private theorem isGroundConstr_extendDataLits :
     ∀ n as s, (extendDataLits F).isGroundConstr n as s = F.isGroundConstr n as s :=
-  FactoryG.isGroundConstr_congr fun n => by
-    by_cases hn : n ∈ F
-    · rw [FactoryG.getElem?_of_mem (F := extendDataLits F) hn, FactoryG.getElem?_of_mem hn,
-        getElem_extendDataLits (F := F) hn, Option.map_some, Option.map_some, dataLitsFunc_eq]
-    · have h₁ : ¬ ((extendDataLits F)[n]?).isSome = true :=
-        fun h => hn ((FactoryG.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
-      have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((FactoryG.mem_iff_getElem?_isSome _ n).2 h)
-      simp only [Option.not_isSome_iff_eq_none] at h₁ h₂
-      rw [h₁, h₂]
+  FactoryG.isGroundConstr_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq)
+
 
 /-- The expressions `ctorsIn` in `extendDataLits F` are those `ctorsIn` in `F`. -/
 private theorem ctorsIn_extendDataLits (e : Core.CoreExpr) :
@@ -431,55 +431,29 @@ private theorem ctorsIn_extendDataLits (e : Core.CoreExpr) :
 
 /-- The datatype sorts of `extendDataLits F` are those of `F`. -/
 private theorem isDatatypeSort_extendDataLits {s : LSort} :
-    (extendDataLits F).IsDatatypeSort s ↔ F.IsDatatypeSort s := by
-  simp only [FactoryG.IsDatatypeSort, extendDataLits, FactoryG.map, Array.mem_map]
-  constructor
-  · rintro ⟨_, ⟨g, hg, rfl⟩, hc, vt, hs⟩
-    rw [dataLitsFunc_isConstr] at hc
-    exact ⟨g, hg, hc, vt, dataLitsFunc_of_isConstr hc ▸ hs⟩
-  · rintro ⟨g, hg, hc, vt, hs⟩
-    exact ⟨g, ⟨g, hg, dataLitsFunc_of_isConstr hc⟩, hc, vt, hs⟩
+    (extendDataLits F).IsDatatypeSort s ↔ F.IsDatatypeSort s :=
+  FactoryG.isDatatypeSort_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq)
+    fun _ => dataLitsFunc_of_isConstr
 
 /-- The constructors of `extendDataLits F` are those of `F`. -/
 private theorem constr_mem_extendDataLits {f : LFunc CoreLParams} (hc : f.isConstr = true) :
-    f ∈ (extendDataLits F).toArray ↔ f ∈ F.toArray := by
-  simp only [extendDataLits, FactoryG.map, Array.mem_map]
-  constructor
-  · rintro ⟨g, hg, rfl⟩
-    rwa [dataLitsFunc_of_isConstr (dataLitsFunc_isConstr g ▸ hc)]
-  · exact fun h => ⟨f, h, dataLitsFunc_of_isConstr hc⟩
+    f ∈ (extendDataLits F).toArray ↔ f ∈ F.toArray :=
+  FactoryG.constr_mem_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq)
+    (fun _ => dataLitsFunc_of_isConstr) hc
 
 /-- An interpretation consistent with the constructors of one of `F` and `extendDataLits F` is
     consistent with those of the other. -/
 private theorem constrInterpConsistent_extendDataLits :
-    ConstrInterpConsistent tc op (extendDataLits F) ↔ ConstrInterpConsistent tc op F := by
-  have hmem : ∀ f : LFunc CoreLParams, f.isConstr = true →
-      (f ∈ (extendDataLits F).toArray ↔ f ∈ F.toArray) := fun _ => constr_mem_extendDataLits
-  constructor
-  · intro h
-    refine ⟨fun f1 f2 h1 h2 hc1 hc2 => h.constr_disjoint f1 f2 ((hmem _ hc1).2 h1)
-      ((hmem _ hc2).2 h2) hc1 hc2, fun f hf hc => h.constr_injective f ((hmem _ hc).2 hf) hc,
-      fun P hstep s v hs => h.constr_induction P (fun f hf hc vt args hall =>
-        hstep f ((hmem _ hc).1 hf) hc vt args (HList.All.imp
-          (fun _ _ hx hs' => hx (isDatatypeSort_extendDataLits (F := F).2 hs')) hall))
-        s v (isDatatypeSort_extendDataLits.2 hs)⟩
-  · intro h
-    refine ⟨fun f1 f2 h1 h2 hc1 hc2 => h.constr_disjoint f1 f2 ((hmem _ hc1).1 h1)
-      ((hmem _ hc2).1 h2) hc1 hc2, fun f hf hc => h.constr_injective f ((hmem _ hc).1 hf) hc,
-      fun P hstep s v hs => h.constr_induction P (fun f hf hc vt args hall =>
-        hstep f ((hmem _ hc).2 hf) hc vt args (HList.All.imp
-          (fun _ _ hx hs' => hx (isDatatypeSort_extendDataLits (F := F).1 hs')) hall))
-        s v (isDatatypeSort_extendDataLits.1 hs)⟩
+    ConstrInterpConsistent tc op (extendDataLits F) ↔ ConstrInterpConsistent tc op F :=
+  FactoryG.constrInterpConsistent_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq)
+    fun _ => dataLitsFunc_of_isConstr
 
 /-- An interpretation satisfies the axioms of `extendDataLits F` exactly when it satisfies those
     of `F`. -/
 private theorem axiomsSatisfied_extendDataLits :
-    FactoryG.AxiomsSatisfied tc op (extendDataLits F) ↔ FactoryG.AxiomsSatisfied tc op F := by
-  refine ⟨fun h n hn => ?_, fun h n hn => ?_⟩
-  · have hax := h n hn
-    rwa [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq] at hax
-  · rw [getElem_extendDataLits (F := F) hn, dataLitsFunc_eq]
-    exact h n hn
+    FactoryG.AxiomsSatisfied tc op (extendDataLits F) ↔ FactoryG.AxiomsSatisfied tc op F :=
+  FactoryG.axiomsSatisfied_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq)
+
 
 mutual
 /-- The expression of a constant whose datatype values name ground constructors of `F`
@@ -519,7 +493,7 @@ private theorem ctorsIn_dataLitsPost (upd : Bool) (ty : Option LMonoTy) (n : Nat
   have hchain : ∀ e r, decideChain F e = some r → e.CtorsIn F → r.CtorsIn F := by
     intro e
     fun_induction decideChain F e with
-    | case1 _ _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ _ t f _ ih =>
+    | case1 _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ t f _ ih =>
       intro r hr he
       rw [LExpr.ctorsIn_ite] at he
       first | exact ih r hr he.2.1 | exact ih r hr he.2.2
@@ -697,7 +671,7 @@ private theorem decideChain_eraseMetadata (e₁ : LExprM CoreLParams) :
       ∀ {r₁}, decideChain F e₁ = some r₁ →
         ∃ r₂, decideChain F e₂ = some r₂ ∧ r₁.eraseMetadata = r₂.eraseMetadata := by
   fun_induction decideChain F e₁ with
-  | case1 m m' mk key mk' k t f hq ih | case2 m m' mk key mk' k t f hq ih =>
+  | case1 m m' q mk' k t f hq ih | case2 m m' q mk' k t f hq ih =>
     intro e₂ h r₁ hr
     cases e₂ <;> simp only [LExpr.eraseMetadata, LExpr.replaceMetadata, reduceCtorEq] at h
     rename_i c₂ t₂ f₂
@@ -707,11 +681,12 @@ private theorem decideChain_eraseMetadata (e₁ : LExprM CoreLParams) :
     rename_i a b
     simp only [LExpr.eq.injEq, true_and] at hc
     obtain ⟨ha, hb⟩ := hc
-    cases a <;> simp only [LExpr.replaceMetadata, reduceCtorEq] at ha
     cases b <;> simp only [LExpr.replaceMetadata, reduceCtorEq] at hb
-    simp only [LExpr.const.injEq, true_and] at ha hb
-    subst ha hb
-    simp only [decideChain, hq]
+    simp only [LExpr.const.injEq, true_and] at hb
+    subst hb
+    have hc : q.toConst? F = a.toConst? F := by
+      simp only [LExpr.toConst?, toConstAux_eraseMetadata ha]
+    simp only [decideChain, ← hc, hq]
     first | exact ih ht hr | exact ih hf hr
   | case3 => intro _ _ _ h; cases h
   | case4 m c =>
@@ -788,7 +763,7 @@ private theorem eraseMetadata_dataLitsArg :
 private theorem getVars_decideChain (e : LExprM CoreLParams) :
     ∀ {r}, decideChain F e = some r → ∀ z ∈ LExpr.LExpr.getVars r, z ∈ LExpr.LExpr.getVars e := by
   fun_induction decideChain F e with
-  | case1 m m' mk key mk' k t f hq ih | case2 m m' mk key mk' k t f hq ih =>
+  | case1 m m' q mk' k t f hq ih | case2 m m' q mk' k t f hq ih =>
     intro r hr z hz
     simp only [LExpr.LExpr.getVars, List.mem_append]
     first | exact .inl (.inr (ih hr z hz)) | exact .inr (ih hr z hz)
@@ -919,113 +894,113 @@ theorem extendDataLits_constrsNotBool (h : F.ConstrsNotBool) :
 /-- Looking a name up in `extendDataLits F` gives `dataLitsFunc F` of the function `F` holds
     under it. -/
 private theorem getElem?_extendDataLits (n : String) :
-    (extendDataLits F)[n]? = (F[n]?).map (dataLitsFunc F) := by
-  by_cases hn : n ∈ F
-  · rw [FactoryG.getElem?_of_mem (F := extendDataLits F) hn, FactoryG.getElem?_of_mem hn]
-    exact congrArg some (getElem_extendDataLits (F := F) hn)
-  · have h₁ : ¬ ((extendDataLits F)[n]?).isSome = true :=
-      fun h => hn ((FactoryG.mem_iff_getElem?_isSome (extendDataLits F) n).2 h)
-    have h₂ : ¬ (F[n]?).isSome = true := fun h => hn ((FactoryG.mem_iff_getElem?_isSome _ n).2 h)
-    simp only [Option.not_isSome_iff_eq_none] at h₁ h₂
-    rw [h₁, h₂]
-    rfl
+    (extendDataLits F)[n]? = (F[n]?).map (dataLitsFunc F) :=
+  FactoryG.getElem?_map n
 
 /-- The operator annotations of an expression are consistent with `extendDataLits F` exactly
     when they are consistent with `F`. -/
 private theorem opsConsistent_extendDataLits (e : LExprM CoreLParams) :
-    OpsConsistent (extendDataLits F) e ↔ OpsConsistent F e := by
-  induction e with
-  | op m o ty =>
-    unfold OpsConsistent
-    rw [getElem?_extendDataLits]
-    cases F[o.name]? with
-    | none => exact Iff.rfl
-    | some fn =>
-      show (match LFuncG.opTypeSubst (dataLitsFunc F fn) _ with
-        | some S => _ | none => False) ↔ _
-      rw [dataLitsFunc_eq]
-      exact Iff.rfl
-  | const m c => simp only [OpsConsistent, LConst.ctorsIn_congr isGroundConstr_extendDataLits]
-  | _ => simp_all only [OpsConsistent]
+    OpsConsistent (extendDataLits F) e ↔ OpsConsistent F e :=
+  opsConsistent_map (LFuncG.EvalOnly.sigPreserving dataLitsFunc_eq) e
 
-/-- A ground constructor of a factory whose constructors come from a type factory
-    (`FactoryG.ConstrWellFormed`) has no type arguments, and its signature is the ground one. -/
-private theorem isGroundConstr_mono {tf : @TypeFactory CoreLParams.IDMeta}
-    (hc : F.ConstrWellFormed tf) {n : String} {as : List LSort} {s : LSort}
-    (h : F.isGroundConstr n as s = true) :
-    ∃ fn, F[n]? = some fn ∧ fn.typeArgs = [] ∧ fn.output = s.toMonoTy ∧
-      fn.inputs.map Prod.snd = as.map (·.toMonoTy) := by
-  unfold FactoryG.isGroundConstr at h
-  split at h
-  · rename_i fn hfn
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨hcon, hout⟩, hin⟩ := h
-    obtain ⟨d, -, c, -, rfl⟩ := hc fn (FactoryG.getElem?_is_some_implies_mem hfn) hcon
-    refine ⟨_, hfn, ?_, hout, (ListMap.values_eq_map_snd _).symm.trans hin⟩
-    simp only [constrFunc, dataDefault, data] at hout ⊢
-    cases s with
-    | bitvec => simp [LSort.toMonoTy] at hout
-    | tcons name args =>
-      simp only [LSort.toMonoTy, LMonoTy.tcons.injEq] at hout
-      cases hd : d.typeArgs with
+
+/-- The substitution sending each of the type variables `xs` to the type of the sort `t` takes a
+    type whose type variables are among `xs` to the type of the sort it names with its type
+    variables read as `t` (`LMonoTy.sortAt`). -/
+private theorem subst_ofZip_sortAt (xs : List TyIdentifier) (t : LSort) (τ : LMonoTy)
+    (h : ∀ v ∈ τ.freeVars, v ∈ xs) :
+    τ.subst (Subst.ofZip xs (xs.map fun _ => t.toMonoTy)) = (τ.sortAt t).toMonoTy := by
+  induction τ with
+  | ftvar x =>
+    obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1
+      (Subst.find?_ofZip_isSome_of_mem (vals := xs.map fun _ => t.toMonoTy)
+        (Nat.le_of_eq (List.length_map _).symm) (h x (List.mem_singleton_self x)))
+    obtain ⟨_, -, rfl⟩ :=
+      List.mem_map.1 (Subst.mem_values_ofZip (Strata.Util.HMaps.find?_mem_values _ hw))
+    exact LMonoTy.subst_ftvar_of_some hw
+  | bitvec n => exact LMonoTy.subst_bitvec _ n
+  | tcons n args ih =>
+    rw [LMonoTy.subst_tcons, LMonoTys.subst_eq_map]
+    simp only [LMonoTy.sortAt, LSort.toMonoTy, LMonoTy.tcons.injEq, true_and]
+    have hl : ∀ l, (∀ a ∈ l, a ∈ args) →
+        l.map (LMonoTy.subst (Subst.ofZip xs (xs.map fun _ => t.toMonoTy))) =
+          LSort.toMonoTy.map (LMonoTy.sortAt.map t l) := by
+      intro l hsub
+      induction l with
       | nil => rfl
-      | cons a _ =>
-        rw [hd] at hout
-        cases args with
-        | nil => simp [LSort.toMonoTy.map] at hout
-        | cons b _ =>
-          simp only [List.map_cons, LSort.toMonoTy.map, List.cons.injEq] at hout
-          cases b <;> simp [LSort.toMonoTy] at hout
-  · cases h
+      | cons a l ihl =>
+        simp only [List.map_cons, LMonoTy.sortAt.map, LSort.toMonoTy.map, List.cons.injEq]
+        have ha := hsub a List.mem_cons_self
+        exact ⟨ih a ha fun v hv => h v (LMonoTys.freeVars_mem_subset ha hv),
+          ihl fun b hb => hsub b (List.mem_cons_of_mem _ hb)⟩
+    exact hl args fun _ h => h
+
+/-- The operator of a ground constructor of a factory whose functions are well formed
+    (`FactoryWF`), annotated with the ground signature, has operator annotations consistent with
+    the factory: the annotation is the instance of the constructor's signature that sends each of
+    its type parameters to `s.paramSort`. -/
+private theorem opsConsistent_groundConstr (hwf : FactoryWF F) {n : String} {as : List LSort}
+    {s : LSort} (h : F.isGroundConstr n as s = true) (m : CoreExprMetadata) :
+    OpsConsistent F (.op m (⟨n, default⟩ : CoreIdent)
+      (some (LMonoTy.mkArrow' s.toMonoTy (as.map (·.toMonoTy))))) := by
+  obtain ⟨fn, hfn, -, hout, hin⟩ := FactoryG.exists_of_isGroundConstr h
+  have hw := hwf.lfuncs_wf fn (FactoryG.getElem?_is_some_implies_mem hfn)
+  have hins : ∀ t ∈ fn.inputs.values, t.freeVars ⊆ fn.typeArgs :=
+    hw.inputs_typevars_in_typeArgs
+  have houts : fn.output.freeVars ⊆ fn.typeArgs := hw.output_typevars_in_typeArgs
+  refine opsConsistent_op_of_instance hfn hins houts
+    ⟨Subst.ofZip fn.typeArgs (fn.typeArgs.map fun _ => s.paramSort.toMonoTy), ?_⟩
+  rw [subst_mkArrow', subst_ofZip_sortAt _ _ _ fun v hv => houts hv, hout,
+    ← ListMap.values_eq_map_snd, ← hin, List.map_map]
+  congr 1
+  exact List.map_congr_left fun t ht =>
+    (subst_ofZip_sortAt _ _ t fun v hv => hins t ht hv).symm
 
 mutual
 /-- The expression of a constant whose datatype values name ground constructors of `F`
-    (`LConst.ctorsIn`) has operator annotations consistent with `F`, when the constructors of `F`
-    come from a type factory. -/
-private theorem opsConsistent_toLExpr {tf : @TypeFactory CoreLParams.IDMeta}
-    (hc : F.ConstrWellFormed tf) (m : CoreExprMetadata) :
+    (`LConst.ctorsIn`) has operator annotations consistent with `F`, when the functions of `F`
+    are well formed. -/
+private theorem opsConsistent_toLExpr (hwf : FactoryWF F) (m : CoreExprMetadata) :
     ∀ c : LConst, c.ctorsIn F = true → OpsConsistent F (c.toLExpr m : LExprM CoreLParams)
   | .dataConst _ _ _ ⟨es⟩, h => by
     simp only [LConst.ctorsIn, Bool.and_eq_true] at h
-    obtain ⟨fn, hfn, hta, hout, hin⟩ := isGroundConstr_mono hc h.1
-    refine opsConsistent_toLExprApp hc m es _ h.2
-      (OpsConsistent.op_in (tySubst := Subst.empty) hfn ?_ ?_)
-    · simp [LFuncG.opTypeSubst, hta]
-    · rw [hout, hin]
-      rfl
+    exact opsConsistent_toLExprApp hwf m es _ h.2 (opsConsistent_groundConstr hwf h.1 m)
   | .intConst _, h | .strConst _ _, h | .rationalConst _, h | .bitvecConst _ _, h
   | .boolConst _, h | .mapConst .., h | .sequenceConst .., h => OpsConsistent.const h
 /-- `LConst.toLExprApp` keeps operator annotations consistent with `F`. -/
-private theorem opsConsistent_toLExprApp {tf : @TypeFactory CoreLParams.IDMeta}
-    (hc : F.ConstrWellFormed tf) (m : CoreExprMetadata) :
+private theorem opsConsistent_toLExprApp (hwf : FactoryWF F) (m : CoreExprMetadata) :
     ∀ (es : List LConst) (f : LExprM CoreLParams), LConst.ctorsInElems F es = true →
       OpsConsistent F f → OpsConsistent F (LConst.toLExprApp m f es)
   | [], _, _, h => h
   | e :: es, _, he, h => by
     simp only [LConst.ctorsInElems, Bool.and_eq_true] at he
-    exact opsConsistent_toLExprApp hc m es _ he.2
-      (OpsConsistent.app h (opsConsistent_toLExpr hc m e he.1))
+    exact opsConsistent_toLExprApp hwf m es _ he.2
+      (OpsConsistent.app h (opsConsistent_toLExpr hwf m e he.1))
 end
 
-/-- `dataLitsPost F upd ty n` keeps operator annotations consistent with `F`, when the
-    constructors of `F` come from a type factory. -/
-private theorem opsConsistent_dataLitsPost {tf : @TypeFactory CoreLParams.IDMeta}
-    (hc : F.ConstrWellFormed tf) (upd : Bool) (ty : Option LMonoTy) (n : Nat)
-    {r : LExprM CoreLParams} (h : OpsConsistent F r) :
-    OpsConsistent F (dataLitsPost F upd ty n r) := by
-  have hconst : ∀ m c, c.ctorsIn F = true → OpsConsistent F (dataLitsConst F m c) := by
-    intro m c hcc
-    unfold dataLitsConst
-    split
-    · split
-      · rename_i hw
-        exact opsConsistent_toLExpr hc m _ (Bool.and_eq_true _ _ ▸ hw).2
-      · exact OpsConsistent.const hcc
+/-- `dataLitsConst F m c` has operator annotations consistent with `F`, for a constant `c` whose
+    datatype values name constructors of `F`, when the functions of `F` are well formed. -/
+private theorem opsConsistent_dataLitsConst (hwf : FactoryWF F) (m : CoreExprMetadata)
+    {c : LConst} (hcc : c.ctorsIn F = true) : OpsConsistent F (dataLitsConst F m c) := by
+  unfold dataLitsConst
+  split
+  · split
+    · rename_i hw
+      exact opsConsistent_toLExpr hwf m _ (Bool.and_eq_true _ _ ▸ hw).2
     · exact OpsConsistent.const hcc
+  · exact OpsConsistent.const hcc
+
+/-- `dataLitsPost F upd ty n` keeps operator annotations consistent with `F`, when the
+    functions of `F` are well formed (`FactoryWF`). -/
+private theorem opsConsistent_dataLitsPost (hwf : FactoryWF F) (upd : Bool) (ty : Option LMonoTy)
+    (n : Nat) {r : LExprM CoreLParams} (h : OpsConsistent F r) :
+    OpsConsistent F (dataLitsPost F upd ty n r) := by
+  have hconst : ∀ m c, c.ctorsIn F = true → OpsConsistent F (dataLitsConst F m c) :=
+    fun m _ hcc => opsConsistent_dataLitsConst hwf m hcc
   have hchain : ∀ e r, decideChain F e = some r → OpsConsistent F e → OpsConsistent F r := by
     intro e
     fun_induction decideChain F e with
-    | case1 _ _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ _ t f _ ih =>
+    | case1 _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ t f _ ih =>
       intro r hr he
       simp only [OpsConsistent] at he
       first | exact ih r hr he.2.1 | exact ih r hr he.2.2
@@ -1057,9 +1032,8 @@ private theorem opsConsistent_dataLitsPost {tf : @TypeFactory CoreLParams.IDMeta
 
 /-- An expression without free variables has its free variables annotated by every map. -/
 private theorem fvars_annotated_by_of_getVars (tyMap : Map CoreLParams.Identifier LMonoTy) :
-    ∀ e : LExprM CoreLParams, LExpr.LExpr.getVars e = [] → fvars_annotated_by tyMap e := by
-  intro e
-  induction e <;> simp_all [fvars_annotated_by]
+    ∀ e : LExprM CoreLParams, LExpr.LExpr.getVars e = [] → fvars_annotated_by tyMap e :=
+  fvars_annotated_by_of_getVars_eq_nil tyMap
 
 /-- `dataLitsPost F upd ty n` keeps free variables annotated by `tyMap`. -/
 private theorem fvars_annotated_by_dataLitsPost (tyMap : Map CoreLParams.Identifier LMonoTy)
@@ -1072,7 +1046,7 @@ private theorem fvars_annotated_by_dataLitsPost (tyMap : Map CoreLParams.Identif
       fvars_annotated_by tyMap r := by
     intro e
     fun_induction decideChain F e with
-    | case1 _ _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ _ t f _ ih =>
+    | case1 _ _ _ _ _ t f _ ih | case2 _ _ _ _ _ t f _ ih =>
       intro r hr he
       simp only [fvars_annotated_by] at he
       first | exact ih r hr he.2.1 | exact ih r hr he.2.2
@@ -1149,7 +1123,7 @@ theorem extendDataLits_evalSoundWF (h : FactoryG.EvalSoundWF F) :
     split at hr
     · obtain ⟨r, hr0, hr'⟩ := Option.map_eq_some_iff.1 hr.symm
       subst hr'
-      apply opsConsistent_dataLitsPost hwf.constrWF
+      apply opsConsistent_dataLitsPost hwf.factoryWF
       cases hc : ce md opTy args with
       | some r₀ =>
         simp only [hc, Option.orElse_some, Option.some.injEq] at hr0
@@ -1183,6 +1157,25 @@ theorem extendDataLits_evalSoundWF (h : FactoryG.EvalSoundWF F) :
         exact heann n hn ce md opTy _ r hce hr0.symm (hargs (fun _ _ => trivial) ha)
     · exact heann n hn ce md opTy args r' hce hr ha
 
+
+/-- `dataLitsFunc F` keeps a function that is not a `Map` or `Sequence` operation (`isCollOp`),
+    or that is short-circuit, as it is. -/
+private theorem dataLitsFunc_of_not {f : LFunc CoreLParams}
+    (h : isCollOp f = false ∨ Strata.DL.Util.FuncAttr.hasShortCircuit f.attr = true) :
+    dataLitsFunc F f = f := by
+  unfold dataLitsFunc; split <;> (try split) <;> simp_all
+
+/-- Extending a factory to datatype values keeps its short-circuit functions as they are, so it
+    keeps `FactoryG.ShortCircuitAnnotates`. -/
+theorem extendDataLits_shortCircuitAnnotates (h : FactoryG.ShortCircuitAnnotates F) :
+    FactoryG.ShortCircuitAnnotates (extendDataLits F) :=
+  FactoryG.shortCircuitAnnotates_map dataLitsFunc_eq (fun _ hs => dataLitsFunc_of_not (.inr hs)) h
+
+/-- Extending a factory to datatype values keeps a binding to a function that is not a `Map` or
+    `Sequence` operation (`isCollOp`). -/
+theorem extendDataLits_bindsTo {n : String} {f : LFunc CoreLParams} (h : F.BindsTo n f)
+    (hc : isCollOp f = false) : (extendDataLits F).BindsTo n f :=
+  h.map (dataLitsFunc_of_not (.inl hc))
 
 end -- public section
 end Core

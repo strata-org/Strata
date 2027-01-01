@@ -55,7 +55,7 @@ def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExprM T
           match evalArgsCounted n' b F env args with
           | none => none
           | some (argResults, b) =>
-          let argsAllFull := argResults.all (fun r => r.snd.isValueTrue)
+          let argsAllFull := argResults.all (fun r => r.snd.isFull)
           let args := argResults.map Prod.fst
           let constrArgAt (idx : Option Nat) :=
             match idx with
@@ -83,7 +83,7 @@ def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExprM T
               match lfunc.concreteEval with
               | none =>
                 let p := combineEvalResValueFlag argsAllFull
-                  (rebuilt, if isValue F rebuilt then .value true else .nonvalue)
+                  (rebuilt, if isValue F rebuilt then .value true else .stuck)
                 some (p.1, p.2, b)
               | some ceval =>
                 match ceval rebuilt.metadata op_expr.opTy? args with
@@ -92,7 +92,9 @@ def evalCounted (n b : Nat) (F : @Factory TBase) (env : Env TBase) (e : LExprM T
                     let p := combineEvalResValueFlag argsAllFull (v, r)
                     (p.1, p.2, b)
                 | .none => some (rebuilt, .nonvalue, b)
-            else some (rebuilt, .nonvalue, b)
+            else
+              let p := combineEvalResValueFlag argsAllFull (rebuilt, .stuck)
+              some (p.1, p.2, b)
       | none => evalCoreCounted n' b F env e
 termination_by (4 * n + 4, 0)
 decreasing_by all_goals (simp_wf; omega)
@@ -139,7 +141,7 @@ def evalShortCircuitCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
   match (if isValue F v1 then ceval e.metadata op_expr.opTy? (v1 :: rest) else none) with
   | some e' =>
     let (v, r, b) ← evalCounted n' b F env e'
-    let p := combineEvalResValueFlag r1.isValueTrue (v, r)
+    let p := combineEvalResValueFlag r1.isFull (v, r)
     pure (p.1, p.2, b)
   | none =>
     let (vs, b) ← evalArgsCounted n' b F env rest
@@ -154,14 +156,15 @@ def evalIteCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (m : TBas
   match c' with
   | .true _ =>
     let (v, r, b) ← evalCounted n' b F env t
-    pure (v, r.combineValueFlag cr.isValueTrue, b)
+    pure (v, r.combineValueFlag cr.isFull, b)
   | .false _ =>
     let (v, r, b) ← evalCounted n' b F env f
-    pure (v, r.combineValueFlag cr.isValueTrue, b)
+    pure (v, r.combineValueFlag cr.isFull, b)
   | _ =>
-    let (t', _, b) ← evalCounted n' b F env t
-    let (f', _, b) ← evalCounted n' b F env f
-    pure (.ite m c' t' f', .nonvalue, b)
+    let (t', rt, b) ← evalCounted n' b F env t
+    let (f', rf, b) ← evalCounted n' b F env f
+    pure (.ite m c' t' f',
+      EvalResult.stuck.combineValueFlag (cr.isFull && rt.isFull && rf.isFull), b)
 termination_by (4 * n' + 6, 0)
 decreasing_by all_goals (simp_wf; omega)
 
@@ -171,7 +174,7 @@ def evalEqCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase) (m : TBase
   let (e1', r1, b) ← evalCounted n' b F env e1
   let (e2', r2, b) ← evalCounted n' b F env e2
   match eql F e1' e2' with
-  | some bv => pure (.const m (.boolConst bv), .value (r1.isValueTrue && r2.isValueTrue), b)
+  | some bv => pure (.const m (.boolConst bv), .value (r1.isFull && r2.isFull), b)
   | none => pure (.eq m e1' e2', .nonvalue, b)
 termination_by (4 * n' + 6, 0)
 decreasing_by all_goals (simp_wf; omega)
@@ -181,7 +184,7 @@ def evalAppCounted (n' b : Nat) (F : @Factory TBase) (env : Env TBase)
     (e e1 e2 : LExprM TBase) : Option (LExprM TBase × EvalResult × Nat) := do
   let (e1', r1, b) ← evalCounted n' b F env e1
   let (e2', r2, b) ← evalCounted n' b F env e2
-  let subsFull := r1.isValueTrue && r2.isValueTrue
+  let subsFull := r1.isFull && r2.isFull
   match e1' with
   | .abs mAbs _ _ e1' =>
     let e' := betaReduceWith (fun metaReplacementVar =>

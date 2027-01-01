@@ -55,7 +55,7 @@ building blocks `forkBranch_tracks`, `resolveGuard_tracks`, `baseCmd_tracks`, `c
 and the definitions their statements mention (`mixStore`, `absStoreV`,
 `IEnv.absV`, `StoreDenotesV`, `StoreTypedV`, `StoreAnnGround`, `StoreOK`, `ExprOK`, `CmdOK`,
 `CommandOK`, `TypesOK`, `VBelow`, `DefsWF`, `SortedIn`, `PathWF`,
-`ObMatches`, `EvsMatch`, `OblSorted`, `SortedTerm`, `OblDataBelow`, `extendV`,
+`ObMatches`, `EvsMatch`, `OblSorted`, `SortedTerm`, `OblDataBelow`, `OblVars`, `extendV`,
 `ExplorerFactoryOK`, `Factory.KeepsAnnGround`). The start of a run is in
 `PathExplorer/RefSimStart`. `StoreTypedV` is public but
 not exposed, since its body reads the non-public `Lambda.Env.StepWF`; for the same reason
@@ -90,20 +90,21 @@ other lemmas are private; `import all` of this module reaches them.
 * `DefsWF`, `SortedIn`, `PathWF`: each definition's symbol is an annotated free variable the
   model binds at that sort, and the path condition and definitions are annotated at the model's
   sorts.
-* `check_tracks`, `assume_tracks`, `assign_tracks`, `havoc_tracks`, `nameAssign_tracks`,
-  `initDet_tracks`, `setDet_tracks`, `initNondet_tracks`, `setNondet_tracks`: each kind of base
-  command steps from a tracked store to a tracked store standing for the reference's new store,
+* `check_tracks`, `assume_tracks`, `assert_tracks`, `assign_tracks`, `havoc_tracks`,
+  `nameAssign_tracks`, `initDet_tracks`, `setDet_tracks`, `initNondet_tracks`, `setNondet_tracks`:
+  each kind of base command steps from a tracked store to a tracked store standing for the
+  reference's new store,
   with the model unchanged or extended at the fresh symbol by the reference's chosen value; or
   the path stops.
 * `TypesOK`, `CmdOK`, `CommandOK`, `ObMatches`, `EvsMatch`, `baseCmd_tracks`, `cmd_tracks`: one
   reference step of a Core command (`EvalCommandE`) is matched by an outcome of the explorer's
   command step that keeps the store tracked, with the step's new obligations matching the
-  step's events; or the path stops (a call always does); or the command is an `assume` whose
-  condition is not true (the escape case).
+  step's events; or the path stops (a call always does); or the command is an `assume` or an
+  `assert` whose condition is not true (the escape case).
 * `absStoreV_project`, `storeOK_project`: leaving a block projects a tracked store through its
   parent; the semantic store is projected alike and the store stays tracked.
-* `OblDataBelow`, `EvsMatch.append`, `EvsMatch.agree`, `evsMatch_last`, `VBelow.mono`: facts
-  for running a step lemma along a path.
+* `OblDataBelow`, `OblVars`, `EvsMatch.append`, `EvsMatch.congr`, `EvsMatch.agree`,
+  `evsMatch_last`, `VBelow.mono`: facts for running a step lemma along a path.
 * `forkBranch_tracks`: at a branch whose recorded guard has a Boolean value under the path's
   model, some outcome takes that branch and keeps the path condition true under the model.
 -/
@@ -605,19 +606,6 @@ private theorem storeDenotesV_agree {M : ModeledFactory CoreLParams} {V V' : Val
 
 /-! ## Branches -/
 
-/-- A guard whose value under `M` and `V` is `false` has a true negation (`negate`). -/
-private theorem denTrue_negate_of_false {M : ModeledFactory CoreLParams} {V : ValStore CoreLParams}
-    {g : Expression.Expr} (hg : g.denoteEval M V = some (SemValue.ofBool M.model.tcInterp false)) :
-    DenTrue M V (negate g) := by
-  unfold DenTrue negate
-  refine (LExpr.denoteEval_ite_iff (T := CoreLParams)).mpr ⟨false,
-    SemValue.ofBool M.model.tcInterp false, SemValue.ofBool M.model.tcInterp true, hg, ?_, ?_,
-    rfl, rfl⟩
-  · show (LExpr.const valueLoc (.boolConst false) : Expression.Expr).denoteEval M V = _
-    exact LExpr.denoteEval_boolConst (T := CoreLParams)
-  · show (LExpr.const valueLoc (.boolConst true) : Expression.Expr).denoteEval M V = _
-    exact LExpr.denoteEval_boolConst (T := CoreLParams)
-
 /-- A condition the path condition refutes (`pcRefutes`) is false where the path condition holds
     under `M` and `V`. -/
 private theorem not_denTrue_of_refutes {M : ModeledFactory CoreLParams} {V : ValStore CoreLParams}
@@ -788,7 +776,7 @@ theorem forkBranch_tracks {M : ModeledFactory CoreLParams} {V : ValStore CoreLPa
         refine ⟨_, hm, rfl, ?_, hshape _ hm⟩
         intro p hp
         rcases List.mem_cons.mp hp with rfl | hp
-        · exact denTrue_negate_of_false hg
+        · exact denTrue_negate_iff.2 hg
         · exact hpc p hp
       · have hm : ((.ok true, { st with pc := (lt, r, #[]) :: st.pc }) :
             Out Bool × PathState) ∈ forkBranch c F σ g cfg st := by rw [he]; simp
@@ -1261,8 +1249,8 @@ private theorem storeTypedV_havoc {M : ModeledFactory CoreLParams} {pre : String
 /-! ## Checks -/
 
 /-- Under a factory meeting `ExplorerFactoryOK`, a check command `cmd` (the command
-    `kind.checkCmd`, or an `assert` for the kind `assert`) whose condition
-    mentions no symbol and is typed and annotated at the store's values (`ExprOK`) steps, from an
+    `kind.checkCmd`) whose condition mentions no symbol and is typed and annotated at the store's
+    values (`ExprOK`) steps, from an
     explorer environment whose store is tracked with `M`'s factory, either to a stop or, keeping
     the store, to the path state with one obligation recorded: of the check's kind, label,
     metadata, path condition and definitions, whose condition is `SortedIn` the model and evaluates
@@ -1277,8 +1265,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
     (hfac : @IEnv.factory _ (symLang c) env = M.factory) (hns : exprNoSym c.pre e = true)
     (he : ExprOK M
       (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) e)
-    (cmd : Cmd Expression)
-    (hcmd : cmd = kind.checkCmd l e md ∨ kind = .assert ∧ cmd = .assert l e md) :
+    (cmd : Cmd Expression) (hcmd : cmd = kind.checkCmd l e md) :
     ∃ o ∈ stepBase c fuel env cmd c st,
       (∃ ob, o = (.ok (@IEnv.store _ (symLang c) env), { st with segment := ob :: st.segment }) ∧
         ob.kind = kind ∧ ob.label = l ∧ ob.md = md ∧ ob.pc = st.pc ∧ ob.defs = st.defs ∧
@@ -1292,7 +1279,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
   cases hsym : symEval c M.factory env.store.get e with
   | none =>
     refine ⟨(.stop (.interrupted (symEvalFailure c.pre env.store.get e)), st), ?_, Or.inr ⟨_, rfl⟩⟩
-    rcases hcmd with rfl | ⟨rfl, rfl⟩ <;> (try cases kind) <;>
+    subst hcmd; cases kind <;>
       simp [OblKind.checkCmd, stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons,
         List.forM_nil, bind, pure, evalCond, record, hb, hsym, InterpEffects.emit, detAssigned]
   | some t =>
@@ -1301,7 +1288,7 @@ private theorem check_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {
         | some (.read _ s _) => if isSymName c.pre s then some (x, s) else none
         | _ => none), rfl, rfl, rfl,
       rfl, rfl, rfl, ?_, ?_⟩⟩
-    · rcases hcmd with rfl | ⟨rfl, rfl⟩ <;> (try cases kind) <;>
+    · subst hcmd; cases kind <;>
         simp [OblKind.checkCmd, stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons,
           List.forM_nil, bind, pure, evalCond, record, hb, hsym, InterpEffects.emit,
           detAssigned] <;>
@@ -1369,6 +1356,80 @@ private theorem assume_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} 
         · rw [hσdef] at hsym
           exact Replaced.sortedIn hwf.1 (Memo.rewrite_replaced hm t)
             (symEval_sortedIn hF hσ hns he hsym)
+        · exact hwf.2.2 p hp
+
+/-- Under a factory meeting `ExplorerFactoryOK`, an `assert` with label `l`, condition `e`
+    (without symbols, typed and annotated at the store's values) and metadata `md`, from an
+    explorer environment whose store is tracked with `M`'s factory, where the reference evaluator
+    gives `e` the value `true` in the store the environment stands for, steps from a path state
+    whose path condition holds under `V`, whose memo is sound and whose definitions hold under
+    `V`, either to a stop or, keeping the store, to a path state with one obligation recorded (as
+    `check_tracks` records it) and otherwise only the path condition changed, which holds under
+    `V`: the assertion is checked, then assumed. -/
+private theorem assert_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams} {n : Nat}
+    {V : ValStore CoreLParams} (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (l : String) (e : Expression.Expr) (md : MetaData Expression)
+    (st : PathState) (hF : ExplorerFactoryOK M.factory)
+    (hσ : StoreOK M c.pre n V
+      (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env)))
+    (hfac : @IEnv.factory _ (symLang c) env = M.factory) (hns : exprNoSym c.pre e = true)
+    (he : ExprOK M
+      (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) e)
+    (hev : e.denoteEval M
+      (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) =
+        some (SemValue.ofBool M.model.tcInterp true))
+    (hpc : PCHolds (DenTrue M V) st) (hm : MemoSound st.memo st.defs)
+    (hdefs : DefsTrue M V st.defs) (hwf : PathWF V st) :
+    ∃ o ∈ stepBase c fuel env (.assert l e md) c st,
+      (∃ ob, o.1 = .ok (@IEnv.store _ (symLang c) env) ∧
+        o.2 = { st with segment := ob :: st.segment, pc := o.2.pc } ∧
+        ob.kind = .assert ∧ ob.label = l ∧ ob.md = md ∧ ob.pc = st.pc ∧ ob.defs = st.defs ∧
+        ob.cond.denoteEval M V = e.denoteEval M
+          (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) ∧
+        SortedIn V ob.cond ∧ PCHolds (DenTrue M V) o.2 ∧ ∀ p ∈ o.2.pc, SortedIn V p.2.1) ∨
+      ∃ r, o.1 = .stop r := by
+  letI := symLang c
+  generalize hσdef : env.store.get = σ at hσ he hev
+  have hb : env.factory = M.factory := hfac
+  cases hsym : symEval c M.factory env.store.get e with
+  | none =>
+    refine ⟨(.stop (.interrupted (symEvalFailure c.pre env.store.get e)), st), ?_, Or.inr ⟨_, rfl⟩⟩
+    simp [stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons, List.forM_nil, bind,
+      pure, evalCond, hb, hsym, InterpEffects.emit, detAssigned]
+  | some t =>
+    have hsym' := hsym
+    rw [hσdef] at hsym'
+    have ht : DenTrue M V (st.memo.rewrite t) :=
+      (denoteEval_rewrite hm hdefs hwf
+        (symEval_annGround hF hσ.2.2.2 (storeOK_ops hσ) he.1 he.2.1 hsym')).trans
+        ((symEval_tracks_ok hF hσ hns he hsym').trans hev)
+    have hcond := symEval_tracks_ok hF hσ hns he hsym'
+    have hsrt := symEval_sortedIn hF hσ hns he hsym'
+    let ob : Obl := Obl.mk .assert l st.pc t md st.defs st.choices st.merged
+      (if !c.recordVarsAt then [] else st.types.keys.filterMap fun x => match env.store.get x with
+        | some (.read _ s _) => if isSymName c.pre s then some (x, s) else none
+        | _ => none)
+    by_cases hkeep : ((LExpr.isTrue _ (st.memo.rewrite t) && !isAbstractionMarker l) ||
+        st.pc.any (fun (l', d, _) => l' == l && d.beqIgnoringMetadata (st.memo.rewrite t))) = true
+    · refine ⟨(.ok env.store, { st with segment := ob :: st.segment }), ?_,
+        Or.inl ⟨ob, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcond, hsrt, hpc, hwf.2.2⟩⟩
+      simp [stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons, List.forM_nil,
+        bind, pure, InterpEffects.emit, evalCond, record, hb, hsym, assumeCond, hkeep,
+        detAssigned, ob] <;> rfl
+    · refine ⟨(.ok env.store,
+          { st with segment := ob :: st.segment, pc := (l, st.memo.rewrite t, md) :: st.pc }), ?_,
+        Or.inl ⟨ob, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcond, hsrt, ?_, ?_⟩⟩
+      · simp only [Bool.not_eq_true] at hkeep
+        simp [stepBase, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons,
+          List.forM_nil, bind, pure, InterpEffects.emit, evalCond, record, hb, hsym, assumeCond,
+          hkeep, detAssigned, ob] <;> rfl
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact ht
+        · exact hpc p hp
+      · intro p hp
+        rcases List.mem_cons.mp hp with rfl | hp
+        · exact Replaced.sortedIn hwf.1 (Memo.rewrite_replaced hm t) hsrt
         · exact hwf.2.2 p hp
 
 /-! ## Assignments -/
@@ -2059,8 +2120,9 @@ private theorem setTarget_noSym {M : ModeledFactory CoreLParams} {pre : String} 
     counter) and `M`'s factory, the command's text as the explorer needs it (`CmdOK`), the path's
     recorded types matching the store's values (`TypesOK`, with an `init`'s declared type
     recorded), and the path condition and definitions true under `V` with the path's data below
-    its counter: either the command is an `assume` whose condition is not true, or some outcome
-    of the explorer's step stops, or it gives a store tracked under a model `V'` that agrees with
+    its counter: either the command is an `assume` or an `assert` whose condition is not true,
+    or some outcome of the explorer's step stops, or it gives a store tracked under a model `V'`
+    that agrees with
     `V` below the counter, standing for the reference's new store, with the path condition and
     definitions true, the types kept, and new obligations `os` that match the step's events. -/
 theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
@@ -2081,7 +2143,7 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     (hstep : EvalCmdE (P := Expression) M
       (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) b σc'
       evs) :
-    (∃ l e md, b = .assume l e md ∧ e.denoteEval M
+    (∃ l e md, (b = .assume l e md ∨ b = .assert l e md) ∧ e.denoteEval M
       (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) ≠
         some (SemValue.ofBool M.model.tcInterp true)) ∨
     ∃ o ∈ stepBase c fuel env b c st,
@@ -2175,25 +2237,35 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     obtain ⟨hns, he⟩ := hcmd
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv hstep
     subst hσc
-    obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
-      check_tracks fuel env .assert l e md st hF hσ hfac hns he _ (.inr ⟨rfl, rfl⟩)
-    · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
-        hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
-      simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
-      refine ⟨trivial, hk, hl, hm, hop ▸ hpc, hod ▸ hdefs,
-        ⟨sortedTerm_of hsrt (fun x w h => (hV x w h).2),
-        fun p hp => ?_, fun d hd => ?_⟩, hcond⟩
-      · rw [hop] at hp; exact sortedTerm_of (hwf.2.2 p hp) (fun x w h => (hV x w h).2)
-      · rw [hod] at hd
-        exact ⟨sortedTerm_of (defsWF_sortedIn hwf.1 hd) (fun x w h => (hV x w h).2),
-          sortedTerm_of (hwf.2.1 d hd) (fun x w h => (hV x w h).2)⟩
-    · exact Or.inr ⟨o, ho, Or.inr h⟩
+    by_cases htrue : e.denoteEval M (absStoreV M V
+        (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) =
+      some (SemValue.ofBool M.model.tcInterp true)
+    · obtain ⟨o, ho, ⟨ob, hos, hst, hk, hl, hm, hop, hod, hcond, hsrt, hpc', hpcs'⟩ | h⟩ :=
+        assert_tracks fuel env l e md st hF hσ hfac hns he htrue hpc hb.memo hdefs hwf
+      · have e2 : o.2.next = st.next := by rw [hst]
+        have e3 : o.2.defs = st.defs := by rw [hst]
+        have e4 : o.2.types = st.types := by rw [hst]
+        have e5 : o.2.segment = ob :: st.segment := by rw [hst]
+        refine Or.inr ⟨o, ho, Or.inl ⟨_, V, [ob], hos, e2 ▸ hσ, rfl, fun _ _ => rfl, e2 ▸ hV,
+          hpc', e3 ▸ hdefs, ⟨e3 ▸ hwf.1, e3 ▸ hwf.2.1, hpcs'⟩, e2 ▸ Nat.le_refl _, e4, ?_,
+          by simp [e5], ?_, by simp [hod]⟩⟩
+        · intro y ty w hy; rw [e4] at hy; exact htok y ty w hy
+        · simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
+          refine ⟨⟨trivial, hk, hl, hm, hop ▸ hpc, hod ▸ hdefs,
+            ⟨sortedTerm_of hsrt (fun x w h => (hV x w h).2),
+            fun p hp => ?_, fun d hd => ?_⟩, hcond⟩, htrue⟩
+          · rw [hop] at hp; exact sortedTerm_of (hwf.2.2 p hp) (fun x w h => (hV x w h).2)
+          · rw [hod] at hd
+            exact ⟨sortedTerm_of (defsWF_sortedIn hwf.1 hd) (fun x w h => (hV x w h).2),
+              sortedTerm_of (hwf.2.1 d hd) (fun x w h => (hV x w h).2)⟩
+      · exact Or.inr ⟨o, ho, Or.inr h⟩
+    · exact Or.inl ⟨l, e, md, .inr rfl, htrue⟩
   | check l e md =>
     obtain ⟨hns, he⟩ := hcmd
     obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv hstep
     subst hσc
     obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
-      check_tracks fuel env .assert l e md st hF hσ hfac hns he _ (.inl rfl)
+      check_tracks fuel env .assert l e md st hF hσ hfac hns he _ rfl
     · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
         hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
       simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
@@ -2210,7 +2282,7 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     obtain ⟨rfl, rfl⟩ := EvalCmdE.cover_inv hstep
     subst hσc
     obtain ⟨o, ho, ⟨ob, rfl, hk, hl, hm, hop, hod, hcond, hsrt⟩ | h⟩ :=
-      check_tracks fuel env .cover l e md st hF hσ hfac hns he _ (.inl rfl)
+      check_tracks fuel env .cover l e md st hF hσ hfac hns he _ rfl
     · refine Or.inr ⟨_, ho, Or.inl ⟨_, V, [ob], rfl, hσ, rfl, fun _ _ => rfl, hV, hpc, hdefs,
         hwf, Nat.le_refl _, rfl, htok, rfl, ?_, by simp [hod]⟩⟩
       simp only [List.reverse_singleton, EvsMatch, ObMatches, and_true]
@@ -2241,7 +2313,7 @@ theorem baseCmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
         · intro y ty w hy; rw [e4] at hy; exact htok y ty w hy
         · simp only [List.reverse_nil, EvsMatch, and_true]; exact htrue
       · exact Or.inr ⟨o, ho, Or.inr h⟩
-    · exact Or.inl ⟨l, e, md, rfl, htrue⟩
+    · exact Or.inl ⟨l, e, md, .inl rfl, htrue⟩
 
 /-! ## One command -/
 
@@ -2267,8 +2339,9 @@ private theorem evalCommandE_cmd_inv {π : String → Option Procedure}
   | .call .. => True
 
 /-- One reference step of the Core command `cmd` (`EvalCommandE`), under the premises of
-    `baseCmd_tracks`: either the command is an `assume` whose condition is not true, or some
-    outcome of the explorer's command step stops, or it ends the command with an environment of
+    `baseCmd_tracks`: either the command is an `assume` or an `assert` whose condition is not
+    true, or some outcome of the explorer's command step stops, or it ends the command with an
+    environment of
     the same factory whose store is tracked under a model `V'` that agrees with `V` below the
     counter, standing for the reference's new store, with the path condition and definitions
     true, the types kept, and new obligations `os` that match the step's events. -/
@@ -2290,7 +2363,7 @@ theorem cmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
     (hstep : EvalCommandE π M
       (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) cmd
       σc' evs) :
-    (∃ l e md, cmd = .cmd (.assume l e md) ∧ e.denoteEval M
+    (∃ l e md, (cmd = .cmd (.assume l e md) ∨ cmd = .cmd (.assert l e md)) ∧ e.denoteEval M
       (absStoreV M V (@IStore.get Expression (symLang c) _ (@IEnv.store _ (symLang c) env))) ≠
         some (SemValue.ofBool M.model.tcInterp true)) ∨
     ∃ o ∈ symStepCmd c fuel env cmd c st,
@@ -2310,8 +2383,8 @@ theorem cmd_tracks {c : ExploreCfg} {M : ModeledFactory CoreLParams}
   | cmd b =>
     rcases baseCmd_tracks fuel env b st hF hσ hfac hcmd
         (fun x ty e md h => hdecl x ty e md (h ▸ rfl)) htok hV hpc hdefs hwf hb
-        (evalCommandE_cmd_inv hstep) with ⟨l, e, md, rfl, h⟩ | ⟨o, ho, h⟩
-    · exact Or.inl ⟨l, e, md, rfl, h⟩
+        (evalCommandE_cmd_inv hstep) with ⟨l, e, md, hb', h⟩ | ⟨o, ho, h⟩
+    · exact Or.inl ⟨l, e, md, hb'.imp (congrArg _) (congrArg _), h⟩
     · rcases h with ⟨s', V', os, hos, rest⟩ | ⟨r, hr⟩
       · refine Or.inr ⟨(.ok (.terminal { env with store := s' }), o.2), ?_,
           Or.inl ⟨{ env with store := s' }, V', os, rfl, rfl, rest⟩⟩
@@ -2392,59 +2465,84 @@ private theorem EvsMatch.append {M : ModeledFactory CoreLParams} {V : ValStore C
 @[expose] def OblDataBelow (pre : String) (n : Nat) (o : Obl) : Prop :=
   SymsBelow pre n o.cond ∧ (∀ p ∈ o.pc, SymsBelow pre n p.2.1) ∧ DefsBelow pre n o.defs
 
-/-- Two models that agree on the symbols below `n` match obligations whose data is below `n`
-    (`OblDataBelow`) with events alike. -/
-private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
-    {pre : String} {n : Nat} (h : ∀ x, SymBelow pre n x → V' x = V x) :
-    ∀ {os : List Obl} {evs : Trace Expression}, (∀ o ∈ os, OblDataBelow pre n o) →
+/-- The annotated names the data of the obligation `o` mentions: the free variables of its
+    condition, of its path condition's entries, and of its definitions' symbols and values
+    (`OblOccurs` plus the definitions' symbols). -/
+@[expose] def OblVars (o : Obl) (p : CoreIdent × Option LMonoTy) : Prop :=
+  p ∈ o.cond.freeVars ∨ (∃ q ∈ o.pc, p ∈ q.2.1.freeVars) ∨
+    ∃ d ∈ o.defs, p ∈ d.sym.freeVars ∨ p ∈ d.value.freeVars
+
+/-- Two models that agree on the names an obligation mentions (`OblVars`) match it with an
+    event alike. -/
+private theorem ObMatches.congr {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
+    {o : Obl} {ev : Event Expression} (h : ∀ p, OblVars o p → V' p.1 = V p.1)
+    (hm : ObMatches M V o ev) : ObMatches M V' o ev := by
+  have hden : ∀ e : Expression.Expr, (∀ p ∈ e.freeVars, OblVars o p) →
+      e.denoteEval M V' = e.denoteEval M V :=
+    fun e he => LExpr.denoteEval_congr e fun x ty hx => h _ (he _ hx)
+  have hsort : ∀ e : Expression.Expr, (∀ p ∈ e.freeVars, OblVars o p) →
+      SortedTerm M V e → SortedTerm M V' e := fun e he hs x ty hx => by
+    obtain ⟨s, w, h1, h2, h3, h4⟩ := hs x ty hx
+    exact ⟨s, w, h1, (h _ (he _ hx)).trans h2, h3, h4⟩
+  have hc : ∀ p ∈ o.cond.freeVars, OblVars o p := fun _ hp => .inl hp
+  have hp : ∀ q ∈ o.pc, ∀ p ∈ q.2.1.freeVars, OblVars o p :=
+    fun q hq _ hp => .inr (.inl ⟨q, hq, hp⟩)
+  have hds : ∀ d ∈ o.defs, ∀ p ∈ d.sym.freeVars, OblVars o p :=
+    fun d hd _ hp => .inr (.inr ⟨d, hd, .inl hp⟩)
+  have hdv : ∀ d ∈ o.defs, ∀ p ∈ d.value.freeVars, OblVars o p :=
+    fun d hd _ hp => .inr (.inr ⟨d, hd, .inr hp⟩)
+  cases ev with
+  | assert a | check a | cover a =>
+    simp only [ObMatches] at hm ⊢
+    obtain ⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩ := hm
+    refine ⟨hf, hk, hl, hmd, fun q hq => (hden _ (hp q hq)).trans (hpc q hq), fun d hd => ?_,
+      ⟨hsort _ hc hsc, fun q hq => hsort _ (hp q hq) (hsp q hq),
+        fun d hd => ⟨hsort _ (hds d hd) (hsd d hd).1, hsort _ (hdv d hd) (hsd d hd).2⟩⟩,
+      (hden _ hc).trans hcd⟩
+    obtain ⟨w, h1, h2⟩ := hdf d hd
+    exact ⟨w, (hden _ (hdv d hd)).trans h1, (hden _ (hds d hd)).trans h2⟩
+  | assume a => exact hm.elim
+
+/-- Two models that agree on the names each obligation of `os` mentions (`OblVars`) match
+    `os` with events alike. -/
+private theorem EvsMatch.congr {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams} :
+    ∀ {os : List Obl} {evs : Trace Expression},
+      (∀ o ∈ os, ∀ p, OblVars o p → V' p.1 = V p.1) →
       EvsMatch M V os evs → EvsMatch M V' os evs
   | [], [], _, _ => trivial
-  | os, .assume a :: evs, hb, hm => by
+  | os, .assume a :: evs, h, hm => by
     simp only [EvsMatch] at hm ⊢
-    exact ⟨hm.1, EvsMatch.agree h hb hm.2⟩
-  | o :: os, .assert a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
-  | o :: os, .check a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
-  | o :: os, .cover a :: evs, hb, hm => by
-    simp only [EvsMatch, ObMatches] at hm ⊢
-    obtain ⟨hc, hp, hd⟩ := hb o List.mem_cons_self
-    obtain ⟨⟨hf, hk, hl, hmd, hpc, hdf, ⟨hsc, hsp, hsd⟩, hcd⟩, hrest⟩ := hm
-    refine ⟨⟨hf, hk, hl, hmd, ?_, ?_, ⟨hsc.agree hc h, fun p hp' => (hsp p hp').agree (hp p hp') h,
-        fun d hd' => ⟨(hsd d hd').1.agree (hd d hd').1 h, (hsd d hd').2.agree (hd d hd').2 h⟩⟩, ?_⟩,
-      EvsMatch.agree h (fun o' ho' => hb o' (List.mem_cons_of_mem _ ho')) hrest⟩
-    · intro p hp'; rw [denoteEval_agree_below (hp p hp') h]; exact hpc p hp'
-    · intro d hd'
-      obtain ⟨w, h1, h2⟩ := hdf d hd'
-      exact ⟨w, (denoteEval_agree_below (hd d hd').2 h).trans h1,
-        (denoteEval_agree_below (hd d hd').1 h).trans h2⟩
-    · rw [denoteEval_agree_below hc h]; exact hcd
+    exact ⟨hm.1, EvsMatch.congr h hm.2⟩
+  | o :: os, .assert a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
+  | o :: os, .check a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
+  | o :: os, .cover a :: evs, h, hm => by
+    simp only [EvsMatch] at hm ⊢
+    exact ⟨hm.1.congr (h o List.mem_cons_self),
+      EvsMatch.congr (fun o' ho' => h o' (List.mem_cons_of_mem _ ho')) hm.2⟩
   | [], .assert _ :: _, _, hm => by simp [EvsMatch] at hm
   | [], .check _ :: _, _, hm => by simp [EvsMatch] at hm
   | [], .cover _ :: _, _, hm => by simp [EvsMatch] at hm
   | _ :: _, [], _, hm => by simp [EvsMatch] at hm
+
+/-- Two models that agree on the symbols below `n` match obligations whose data is below `n`
+    (`OblDataBelow`) with events alike. -/
+private theorem EvsMatch.agree {M : ModeledFactory CoreLParams} {V V' : ValStore CoreLParams}
+    {pre : String} {n : Nat} (h : ∀ x, SymBelow pre n x → V' x = V x) {os : List Obl}
+    {evs : Trace Expression} (hb : ∀ o ∈ os, OblDataBelow pre n o)
+    (hm : EvsMatch M V os evs) : EvsMatch M V' os evs :=
+  EvsMatch.congr (fun o ho p hp => h p.1 (by
+    obtain ⟨hc, hpc, hd⟩ := hb o ho
+    rcases hp with hp | ⟨q, hq, hp⟩ | ⟨d, hd', hp | hp⟩
+    · exact hc p hp
+    · exact hpc q hq p hp
+    · exact (hd d hd').1 p hp
+    · exact (hd d hd').2 p hp)) hm
 
 /-- The model binds only symbols below a larger counter too. -/
 private theorem VBelow.mono {M : ModeledFactory CoreLParams} {pre : String} {n m : Nat}

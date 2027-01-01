@@ -204,7 +204,7 @@ configured solvers close the frame: cvc5 without native arrays, z3 with them. -/
     { Core.VerifyOptions.quiet with solver := "z3", solverTimeout := 5, useArrayTheory := true }
 
 /-! A heap client can use the region constructor, accessor, residual sort and predicate names
-    that were previously used to represent per-field storage. -/
+    of the split's private storage vocabulary. -/
 private def clientStorageNames : String := "
 const amount : Field int;
 datatype Region { MkRegion(vals : bool) };
@@ -381,9 +381,9 @@ procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h,r,f) == 0; };"
   let client ← textClient "recoveredNames" "
     const f : Field int;
     function force<a>(anchor : a) : bool {
-      forall u : Map Ref (Map FieldId a), v : Map Ref (Map FieldId a), key : FieldId ::
+      forall u : Map Ref a, v : Map Ref a ::
         exists m : Map Ref bool :: forall r : Ref ::
-          mapConst<Ref>(true)[r] ==> (m[r] == (u[r][key] == v[r][key]))
+          mapConst<Ref>(true)[r] ==> (m[r] == (u[r] == v[r]))
     }
     procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h, r, f) == 0; };"
   let mono ← IO.ofExcept ((Concrete.elaborate client).mapError (·.message))
@@ -403,10 +403,11 @@ procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h,r,f) == 0; };"
       | throw (IO.userError s!"the split accepted a client axiom on {name}")
     unless msg.contains s!"{name} collides with the hosted heap API" do throw (IO.userError msg)
 
--- Like a polymorphic recursive equation, an axiom on a polymorphic client function holds at
--- every type, the private residual type included. Admission refuses it (Rule 10 of
--- `HeapWellFormed`), and recovery runs admission on the typed concrete AST, so the split
--- refuses it too. The surface grammar cannot attach an axiom, so the test adds one.
+-- An axiom on a polymorphic client function binds no heap: a polymorphic operation is not
+-- instantiated at `Heap`, so admission accepts it. The axiom holds at every type, including
+-- the sort of the split's residual table, `Map Ref (Map FieldId $__heapRest)`, which no
+-- source heap stores, so the split keeps the concrete layout (`hasPolymorphicAxiom`). The
+-- surface grammar cannot attach an axiom, so the test adds one.
 #eval show IO Unit from do
   let client ← textClient "polymorphicAxiom" "
     const f : Field int;
@@ -426,11 +427,13 @@ procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h,r,f) == 0; };"
     (Concrete.typeCheckProgram p Lambda.FactoryG.default).mapError (·.message)
   let (true, _) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel (← IO.ofExcept (check mono)))
     | throw (IO.userError "expected the client without the axiom to split")
-  let .error msg := phaseOn Strata.Core.passPerFieldModel (← IO.ofExcept (check withAxiom))
-    | throw (IO.userError "the split accepted an axiom on a polymorphic client function")
-  unless msg.contains "the axiom on enumerate ranges implicitly over footprint or polymorphic \
-      values" do
-    throw (IO.userError msg)
+  let checked ← IO.ofExcept (check withAxiom)
+  let (false, kept) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel checked)
+    | throw (IO.userError "the split changed the layout under an axiom on a polymorphic function")
+  unless kept.decls.any (fun
+      | .func fn _ => fn.name.name == "enumerate" && fn.axioms.length == 1
+      | _ => false) do
+    throw (IO.userError "the concrete layout lost the axiom on enumerate")
 
 -- A caller-supplied factory can still conflict with the new private accessor.
 #eval show IO Unit from do
@@ -443,6 +446,29 @@ procedure probe(h : Heap, r : Ref) { check [A]: Heap.read(h,r,f) == 0; };"
   let .error msg := Core.Transform.run elaborated Concrete.perFieldModelPhase.transform state
     | throw (IO.userError s!"the per-field split shadowed the external accessor {name}")
   unless msg.message.contains s!"output would shadow factory function {name}" do
+    throw (IO.userError msg.message)
+
+-- The verifier also assumes the axioms of the caller's factory rows. A polymorphic row
+-- with an axiom is outside the program's declarations, so `hasPolymorphicAxiom` does not
+-- see it; `checkLayoutFactory` refuses it. The same row without the axiom splits.
+#eval show IO Unit from do
+  let p ← fixture "AllocationLaws"
+  let elaborated ← IO.ofExcept ((Concrete.elaborate p).mapError (·.message))
+  let name := "enumerateRow"
+  let x : Core.Expression.Expr := .read heapLoc ⟨"x", ()⟩ (some (.ftvar "t"))
+  let only : Core.Expression.Expr := .quant heapLoc .all "y" (some (.ftvar "t"))
+    (Lambda.LExpr.noTrigger heapLoc) (.eq heapLoc (.bvar heapLoc 0) x)
+  let row : Lambda.LFunc Core.CoreLParams := {
+    name := ⟨name, ()⟩, typeArgs := ["t"], inputs := [(⟨"x", ()⟩, .ftvar "t")], output := .bool }
+  let run (r : Lambda.LFunc Core.CoreLParams) :=
+    Core.Transform.run elaborated Concrete.perFieldModelPhase.transform
+      { Core.Transform.CoreTransformState.emp with factory := .ofArray #[r] }
+  let .ok (true, _) := run row
+    | throw (IO.userError "expected the split under a polymorphic factory row without axioms")
+  let .error msg := run { row with axioms := [only] }
+    | throw (IO.userError "the per-field split accepted a polymorphic factory row with an axiom")
+  unless msg.message.contains
+      s!"the polymorphic axioms or recursion of factory function {name}" do
     throw (IO.userError msg.message)
 
 end

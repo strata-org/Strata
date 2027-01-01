@@ -77,4 +77,8 @@ procedure funcMultipleRequiresCaller()
   var b: int := funcMultipleRequires(1, -1)
 //              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: missing L49 error: precondition does not hold
+// current cortex-verify: missing L64 error: precondition does not hold
+// current cortex-verify: extra L49 error: precondition could not be proved
+// current cortex-verify: extra L64 error: precondition could not be proved
 #end

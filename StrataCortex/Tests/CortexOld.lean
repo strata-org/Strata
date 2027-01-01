@@ -1456,7 +1456,7 @@ def assertTrue : Wire.Program :=
 -- The interpreter refuses a program with a state-reading function; the route to Core lowers it
 -- (`HeapExplicit.lowerStateFuncs`).
 /--
-info: error: lowering: InoutArgs: the program has a state-reading function, which only the route to Core lowers
+info: error: lowering: the program has a state-reading function, which only the route to Core lowers
 core ok
 -/
 #guard_msgs in
@@ -1500,15 +1500,15 @@ def callsOld (cmds : List Cmd) (mainCmds : List Cmd := []) : Wire.Program :=
         body := some { entry := "b0", handlers := [], blocks := [
           blk "b0" (cmds ++ mainCmds) (.finish (at_ 10))] } }] }
 
-/-- Runs `main` of `w` as `runPreparedTraced` does, and prints how the run ended, the number of
+/-- Runs `main` of `w` as `runPrepared` does, and prints how the run ended, the number of
 records the run holds at its end (`HostState.snaps`), and the largest index of an entry record
 that the store of a check holds: the number of records the run held when that body started. -/
 def records (w : Wire.Program) : IO Unit := do
   let .ok m := Cortex.wireToCortexForRun w | IO.println "wire error"
-  let .ok prog := Interp.prepare m | IO.println "prepare error"
-  let some p := prog.findProcedure? "main" | IO.println "no main"
-  let .ok lf := Interp.programFactory prog | IO.println "factory error"
-  let (r, st) := (((Interp.startProc prog lf 1000000 p).run (Interp.defaultValue prog)).run).run {}
+  let .ok pre := Interp.prepare m | IO.println "prepare error"
+  let some p := pre.prog.findProcedure? "main" | IO.println "no main"
+  let .ok lf := pre.factory | IO.println "factory error"
+  let (r, st) := (((Interp.startProc pre.prog lf 1000000 p).run pre.hostCfg).run).run {}
   let index : Interp.Event → Option Int
     | .assert a | .check a => (a.store (Interp.snapIndexVar Interp.entryLabel)).bind Interp.intOf?
     | _ => none
@@ -1543,6 +1543,46 @@ def calls (n : Nat) (name : String) (args : List Wire.Expr := []) : List Cmd :=
 #guard_msgs in
 #eval records (callsOld (calls 100 "ext" ++ [.set "g" (some (plus1 (.var "g"))) (at_ 12)])
   [.assert "m" (.eq (.old (.var "g")) (.var "g")) none (at_ 13)])
+
+/-- A procedure `thr` that asserts `old g == g` of the global `g`, then throws an `Exn`; and an entry
+procedure `main` that calls `thr` `n` times in a loop, each in a block that a handler of `Exn` covers. -/
+def catchesOld (n : Nat) : Wire.Program :=
+  { composites := [{ name := "Throwable", extending := [], fields := [] },
+                   { name := "Exn", extending := ["Throwable"], fields := [] }],
+    constrained := [],
+    globals := [{ name := "g", ty := .int, init := some (.int 0), source := at_ 0 }],
+    procedures := [
+      { name := "thr", inputs := [], outputs := [], throws := some "Exn", requires := [], entry := false,
+        source := at_ 1, ensures := [],
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.assert "a" (.eq (.old (.var "g")) (.var "g")) none (at_ 2),
+                    .init "x" (.named "Exn") none (at_ 3), .new "x" "Exn" (at_ 3), .throw (.var "x") none (at_ 4)]
+            (.finish (at_ 5))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 6, ensures := [],
+        body := some {
+          entry := "b0",
+          handlers := [{ covered := ["body"], catchType := some "Exn", binder := "e", target := "h",
+                         source := at_ 7 }],
+          blocks := [
+            blk "b0" [.init "i" .int (some (.int 0)) (at_ 8), .init "e" (.named "Exn") none (at_ 8)]
+              (.goto "head" (at_ 8)),
+            blk "head" [] (.condGoto (.op "Int.Lt" [.var "i", .int n]) "body" "exit" (at_ 9)),
+            blk "body" [.call [] "thr" [] (at_ 10)] (.goto "head" (at_ 10)),
+            blk "h" [.set "i" (some (plus1 (.var "i"))) (at_ 11)] (.goto "head" (at_ 11)),
+            blk "exit" [] (.finish (at_ 12))] } }] }
+
+/-- info: ok, 0 failed, records at the end 0, largest entry index 0 -/
+#guard_msgs in
+#eval records (catchesOld 10)
+
+/-- info: ok, 0 failed, records at the end 0, largest entry index 0 -/
+#guard_msgs in
+#eval records (catchesOld 200)
+
+/-- info: ok, 0 failed, records at the end 0, largest entry index 0 -/
+#guard_msgs in
+#eval records (catchesOld 1000)
 
 /-! ## Quantifiers over objects
 

@@ -61,6 +61,7 @@ procedure main() entry opaque modifies * {
   check r#v != d
 //^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Outputs that bind what the arguments leave open
@@ -99,6 +100,7 @@ procedure main() entry opaque modifies * {
   check s == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## Aliases and constrained types unfold
@@ -139,6 +141,7 @@ procedure u() opaque {
   check r == 4
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: ReservedNames: the override 'Sub$m' of 'Base$m' differs from the method in the constrained types of its parameters or in its 'throws' clause
 #end
 
 #eval testLaurelVerification <|
@@ -172,6 +175,7 @@ procedure main() entry opaque modifies * {
   check r == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A receiver of another composite binds none of the overrider's type parameters
@@ -211,6 +215,7 @@ procedure main() entry opaque modifies * {
   check r != 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## An overrider that extends its base through a middle composite
@@ -250,6 +255,7 @@ procedure main() entry opaque modifies * {
   check r == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## One path at the overrider's own type parameters suffices
@@ -290,6 +296,7 @@ procedure main() entry opaque modifies * {
   check r == 6
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A fitting override keeps its Liskov check
@@ -319,4 +326,5 @@ composite Sub<T> extends Box<T> {
     r := 0 - 5
   };
 }
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end

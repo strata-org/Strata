@@ -689,6 +689,11 @@ statement. -/
 @[expose] def Program.allStatements (f : Statements → Bool) (p : Program) : Bool :=
   p.decls.all (Decl.allStatements f)
 
+/-- No procedure body of `p`, structured or a CFG, has an `assert` (`Block.noAsserts`): each is
+    a `check` followed by an `assume`, as `desugarAsserts` leaves them. -/
+@[expose] def Program.noAsserts (p : Program) : Prop :=
+  Program.allStatements Imperative.Block.noAsserts p = true
+
 /-- The expressions `d` carries outside its statements: a procedure's contract
     and, in a CFG body, the guards of its transfers and the expressions in its
     blocks' metadata (`@[loopInvariant = (e)]`); a function's body, axioms,

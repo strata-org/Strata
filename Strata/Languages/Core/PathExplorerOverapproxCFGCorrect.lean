@@ -30,9 +30,11 @@ symbol) and writes an obligation procedure. These theorems prove that its body
 (`symExecOblBody`, run in `PassiveVC.coreBlockTerminalExits`) over-approximates the CFG the
 passive VC generator checks (`PassiveVC.verifyCFG q g`, run in `EventLang.coreCFG`): every
 failing run of the source has a run of the obligation body failing at the same check. They
-cover the path explorer (`--vcgen symexec`) in per-path mode (`--vcgen symexec:per-path`, merge
-policy `.never`), in the form of `PassiveVC.obligationProc_cfg_overapproximatesTraces`.
-* `symExecProc_cfg_overapproximatesTraces`: for the phase's run of one procedure with a CFG body.
+cover the path explorer (`--vcgen symexec`) under every merge policy, its default mode, `merged`,
+and per-path mode (`--vcgen symexec:per-path`, merge policy `.never`) included, in the form of
+`PassiveVC.obligationProc_cfg_overapproximatesTraces`.
+* `symExecProc_cfg_overapproximatesTraces`: for the phase's run of one procedure with a CFG
+  body.
 * `symExecPhase_cfgProc_overapproximatesTraces`: for a run of the phase, on a procedure with a
   CFG body.
 * `symExecPhase_checks_every_procedure`: for a run of the phase, on every procedure whose body
@@ -43,21 +45,27 @@ policy `.never`), in the form of `PassiveVC.obligationProc_cfg_overapproximatesT
 **Premises.** The per-procedure theorem takes, for `q` and `g`:
 * `hfo`: `q`'s formals have distinct names, none named `old x` (`ProcFormalsOK`);
 * `hcyc`: no cycle is reachable from `g`'s entry, the check `Program.noCFGCycles` makes;
-* `hscope`: `g`'s reads are scoped as the type checker scopes them (`CFGScopes`, per-block scopes
-  from `TypeSpec.CFGWellTypedWith`), which rules out jumps to missing blocks and gives distinct
-  labels (`CFGScopes.labelsNodup`) and keeps the snapshot reads of `g`'s commands typed
-  (`CFGScopes.snapshotsTyped`);
-* `hspec`: `q`'s pre- and postconditions are typed (`ProcSpecTyped`), so the postcondition
-  checks of the exit block are typed on every run that reaches it and the checked
-  postconditions annotate every free variable (`ProcSpecTyped.ensuresAnn`);
+* `hwtq`, `hts`: the type checker accepts `q` (`TypeSpec.ProcWellTyped`, over global scopes that
+  bind nothing). The proof reads two facts from it: `g`'s reads are scoped as the type checker
+  scopes them (`CFGScopes`, per-block scopes from `TypeSpec.CFGWellTypedWith`), which rules out
+  jumps to missing blocks and gives distinct labels (`CFGScopes.labelsNodup`) and keeps the
+  snapshot reads of `g`'s commands typed (`CFGScopes.snapshotsTyped`); and `q`'s pre- and
+  postconditions are typed (`ProcSpecTyped`), so the postcondition checks of the exit block
+  are typed on every run that reaches it and the checked postconditions annotate every free variable
+  (`ProcSpecTyped.ensuresAnn`);
 * `hnc`: `g` makes no call; `hag`: the wrapped CFG has ground annotations; `hcl`, `hfree`,
   `hE`, `hF`, `hops`, `hr0`, `hc0`: as in the structured theorem, with `hops` over the commands
   and conditional jumps of the wrapped CFG.
 The phase theorems derive `hfo` from `hio` and `TypeSpec.ProcWellTyped`; `hcyc` and `hnc` from
-the facts the phase requires (`symExecRequires`); `hscope`, `hspec` and `hag`
-(`wrapProcCFG_annGround`) from `hpwt` and the monomorphism the phase requires; and `hfree` from
-`htrust` (`procNamesFree_of_symExecFree_cfg`). They take `hfac`, `hops`, `htrust` and `hio` as
-the structured theorems do.
+the facts the phase requires (`symExecRequires`); `hwtq` and `hag` (`wrapProcCFG_annGround`) from
+`hpwt` and the monomorphism the phase requires; and `hfree` from `htrust`
+(`procNamesFree_of_symExecFree_cfg`). They take `hfac`, `hops`, `htrust` and `hio` as the
+structured theorems do.
+
+The link of a run of the wrapped CFG to the explorer's obligations that these theorems go
+through is `cfg_proc_failure_matched_anyPolicy` (`PathExplorer/RefSimMergeCoverCFG`); for the
+merge policy `never`, `cfg_proc_failure_matched` (`PathExplorer/RefSemWellTypedCFG`) takes
+`CFGScopes` and `ProcSpecTyped` in place of `hwtq` and `hts`.
 
 **The source predicate.** For a structured body the source is `PassiveVC.verifyStmts q body`,
 with no predicate: `PassiveVC.StructuredPre`, which the structured theorems of
@@ -68,8 +76,6 @@ lemma derives `CFGPre` from Core's type checker, which types a CFG per block, so
 here assumes it.
 
 **Limitations.**
-* Per-path mode only: the merge policy is `.never` (`hpol`); the path explorer's default mode,
-  `merged`, is not covered.
 * The theorems are about programs the phase accepts: a CFG with a reachable cycle, or with a
   call, is refused by the phase (`failedRequires`), and so is an incomplete run
   (`symExecIncomplete`). The loops of a CFG body are cut before the phase, by `cfgLoopElim`,
@@ -80,6 +86,12 @@ here assumes it.
   the pipeline, the corollaries exclude datatypes, extra functions and polymorphic functions and
   take `hlit` (`ProcNoDataLits`) and `hflit`, and only the direction from the input to the output
   is proved.
+* In the pipeline, the phase's input is the output of the phases before it (call elimination,
+  `cfgLoopElim` and others), and no statement carries the typing premises (`hpwt`, `hio`, `hdt`,
+  `hfmono`, `hlit`, `hflit`) to it: `_of_typeCheck` applies the phase to the output of
+  `Core.typeCheck` directly. `htrust` is not discharged there either (above).
+* A `cover` counts as reached when its condition holds on a run, so the theorems make a "not
+  reached" result for a `cover` sound and say nothing about a "reached" one.
 
 The proofs reuse private lemmas through `import all` of `PathExplorer/PhaseRun` (the facts of a
 program the phase accepts, `structuredPre_of_run`) and `PathExplorer/OpsTyped`
@@ -204,15 +216,15 @@ open Imperative.Specification.Transform in
 /-- **The symexec phase's obligation procedure over-approximates the checked CFG body of a
     procedure**, in the form of the passive VC generator's per-procedure theorem
     (`PassiveVC.obligationProc_cfg_overapproximatesTraces`). Let `q` be a procedure with the CFG
-    body `g` whose formals have distinct names none named `old x` (`hfo`), with no cycle reachable
-    from its entry (`hcyc`, the check `Program.noCFGCycles` makes), whose reads are scoped as the
-    type checker scopes them (`hscope`, which gives distinct labels), whose pre- and postconditions
-    are typed (`hspec`), which makes no call (`hnc`), whose wrapped CFG (`wrapProcCFG`) has ground
-    annotations (`hag`), and none of whose names the run's symbols could take (`hfree`); let the
-    axioms declared before `q` in `p` be closed (`hcl`). Let the declarations of `p` evaluate to `E`
-    (`hE`), whose factory meets `ExplorerFactoryOK` (`hF`) and at instances of whose functions the
-    wrapped CFG's commands and conditional jumps annotate operators (`hops`); let the symexec
-    phase's run of `q` (`symExecProcRun`) be complete with result `r0` (`hr0`, `hc0`). Then
+    body `g` that the type checker accepts (`hwtq`, `ProcWellTyped` over global scopes that bind
+    nothing, `hts`), whose formals have distinct names none named `old x` (`hfo`), with no cycle
+    reachable from its entry (`hcyc`, the check `Program.noCFGCycles` makes), which makes no call
+    (`hnc`), whose wrapped CFG (`wrapProcCFG`) has ground annotations (`hag`), and none of whose
+    names the run's symbols could take (`hfree`); let the axioms declared before `q` in `p` be
+    closed (`hcl`). Let the declarations of `p` evaluate to `E` (`hE`), whose factory meets
+    `ExplorerFactoryOK` (`hF`) and at instances of whose functions the wrapped CFG's commands and
+    conditional jumps annotate operators (`hops`); let the symexec phase's run of `q` under a
+    merge policy `pol` (`symExecProcRunWith`) be complete with result `r0` (`hr0`, `hc0`). Then
     `PassiveVC.verifyCFG q g`, when it satisfies `CFGPre`, is over-approximated by the obligation
     procedure body the phase writes from `r0` (`symExecOblBody`), run in
     `PassiveVC.coreBlockTerminalExits`, from every entry related by `SymExecEntry`:
@@ -224,7 +236,8 @@ theorem symExecProc_cfg_overapproximatesTraces {options : VerifyOptions}
     {moreFns : Lambda.Factory CoreLParams} {p : Program} {q : Procedure} {g : Core.DetCFG}
     {o : Bool} (hb : q.body = .cfg g o) (hfo : ProcFormalsOK q)
     (hcyc : (Imperative.CFG.cycleLabelsWith g.succMap [g.entry]).isEmpty = true)
-    (hscope : CFGScopes q g) (hspec : ProcSpecTyped q)
+    {P : Program} {C : LContext CoreLParams} {ts : TypeSpec.TypeScopes}
+    (hwtq : TypeSpec.ProcWellTyped P C ts q) (hts : ∀ x, ts.find? x = none)
     (hnc : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
     (hag : (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all DefInline.annGround = true)
     (hcl : ∀ a ∈ axiomsBefore p q, LExpr.freeVars a.2.1 = [])
@@ -233,7 +246,8 @@ theorem symExecProc_cfg_overapproximatesTraces {options : VerifyOptions}
     (hF : ExplorerFactoryOK E.exprEnv.config.factory)
     (hops : (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all
       (opsInstantiated E.exprEnv.config.factory) = true)
-    {r0 : Result} (hr0 : symExecProcRun options p moreFns free q = some r0)
+    {pol : MergePolicy} {r0 : Result}
+    (hr0 : symExecProcRunWith options p moreFns free pol q = some r0)
     (hc0 : r0.completeness = .complete)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
     OverapproximatesTraces2UptoWhen PassiveVC.ClaimReflectedMdExt (fun _ _ => True)
@@ -241,66 +255,21 @@ theorem symExecProc_cfg_overapproximatesTraces {options : VerifyOptions}
       (PassiveVC.coreBlockTerminalExits π) (fun _ => some (symExecOblBody p q r0))
       (fun c => c = PassiveVC.verifyCFG q g ∧ PassiveVC.CFGPre c)
       params (PassiveVC.cfgTgtParams params) :=
-  symExecProc_cfg_overapproximatesTraces_gen hb hfo hcyc hscope hspec hnc hag hcl hfree hE hF hops
-    hr0 hc0 (markOnlyMd_ext (checkCounts p)) rfl rfl π π params
-
-/-- **A failing run of a checked CFG body needs an obligation**: under the conditions of
-    `symExecProc_cfg_overapproximatesTraces`, from an entry that meets `SymExecEntryAt`, a run of
-    `PassiveVC.verifyCFG q g` that claims a failure makes the phase's run of `q` have an
-    obligation. -/
-private theorem cfg_claim_obligations {options : VerifyOptions}
-    {moreFns : Lambda.Factory CoreLParams} {p : Program} {q : Procedure} {g : Core.DetCFG}
-    {o : Bool} (hb : q.body = .cfg g o) (hfo : ProcFormalsOK q)
-    (hcyc : (Imperative.CFG.cycleLabelsWith g.succMap [g.entry]).isEmpty = true)
-    (hscope : CFGScopes q g) (hspec : ProcSpecTyped q)
-    (hnc : ∀ lb ∈ g.blocks, ∀ c ∈ lb.2.cmds, ∃ c', c = .cmd c')
-    (hag : (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all DefInline.annGround = true)
-    {free : Bool} (hfree : ProcNamesFree free q) {E : Env}
-    (hE : symExecDeclEnv options p moreFns = some E)
-    (hF : ExplorerFactoryOK E.exprEnv.config.factory)
-    (hops : (ContextualRewrite.cfgExprs (wrapProcCFG q g)).all
-      (opsInstantiated E.exprEnv.config.factory) = true)
-    {r0 : Result} (hr0 : symExecProcRun options p moreFns free q = some r0)
-    (hc0 : r0.completeness = .complete)
-    {π : String → Option Procedure} {params : Core.Logic.InitEnvWFParams}
-    {ρ : Imperative.Env Expression} (hent : SymExecEntryAt p q E ρ)
-    (hwf : Core.Logic.CFGInitEnvWF params (PassiveVC.verifyCFG q g) ρ)
-    (hCP : PassiveVC.CFGPre (PassiveVC.verifyCFG q g))
-    {c : CFGConfig String Command Expression} {trace : Trace Expression}
-    (hrun : StepCFGStarE Expression (EvalCommandE π)
-      (.atBlock (PassiveVC.verifyCFG q g) (PassiveVC.verifyCFG q g).entry ρ) trace c)
-    {k : Bool} {t : AssertId Expression} {e : Expression.Expr} (hk : WP.ClaimK k t e trace) :
-    r0.obligations ≠ [] := by
-  obtain ⟨-, hX⟩ := hent
-  let Mx := withTable ρ.factory E.exprEnv.config.factory
-    (ContextualRewrite.modelOf_of_extrasModeled rfl hX)
-  have hMx : SameEval ρ.factory Mx := sameEval_withTable _ _ _
-  obtain ⟨trace1, e1, hk1, -, hm⟩ := cfg_failure_matched hb hfo hcyc hscope hspec
-    hnc hag hfree hE hF hops hr0 hc0 hwf hCP hrun hk hMx rfl
-  obtain ⟨evs0, ev, rfl, hA, hf, -⟩ := hk1
-  have hφ := hMx.preserves
-  have hA' : Trace.AssumptionsHold Expression (BigStep.evalInterp (P := Expression)) ()
-      (evs0.map (Event.mapFactory (swapFactory ρ.factory Mx))) :=
-    (Trace.AssumptionsHold.mapFactory_iff fun e _ =>
-      (evalInterp_holds_mapFactory hφ e.condition).symm).1 hA
-  obtain ⟨i, o, ho, -, -⟩ := hm evs0 _ rfl hA' (by
-    intro a h
-    cases ev with
-    | assume _ => exact hf
-    | assert _ | check _ | cover _ => cases h)
-  obtain ⟨j, n, hj, hon⟩ := mem_chainObls i o ho
-  exact List.ne_nil_of_mem (mem_obligations_of_node hj hon)
+  symExecProc_cfg_overapproximatesTraces_gen hb hfo hcyc hwtq hts hnc hag hcl hfree hE
+    hF hops hr0 hc0 (markOnlyMd_ext (checkCounts p)) rfl rfl π π params
 
 open Imperative.Specification.Transform Specification.Analysis in
-/-- **The symexec phase over-approximates the checked CFG body of a procedure**, in per-path
-    mode. Let the phase run on a well-typed program `p` (global scopes bind nothing) with output
+/-- **The symexec phase over-approximates the checked CFG body of a procedure**, under any merge
+    policy. Let the phase run on a well-typed program `p` (global scopes bind nothing) with output
     `p'`, and let `q` be a procedure of `p` with the CFG body `g`, none of whose formals is named
     `old x` (`hio`). Assume that the explored factory meets `ExplorerFactoryOK` (`hfac`), that
     the commands and conditional jumps of `q`'s wrapped CFG (`wrapProcCFG`) annotate operators at
     its instances (`hops`) and that the recorded identifier prefixes are trusted soundly
     (`htrust`). Then the declarations of `p` evaluate to an environment `E`, and the phase's run
-    of `q` (`symExecProcRun`) has a result `r0` such that, for the obligation procedure body the
-    phase writes from it (`symExecOblBody p q r0`):
+    of `q` under its merge policy, `policy` or else the one of `options.symExecMode`
+    (`symExecProcRunWith`), which covers the path explorer's default mode, `merged`, has a result
+    `r0` such that, for the obligation procedure body the phase writes from it
+    (`symExecOblBody p q r0`):
     * when `r0` has obligations, the obligation procedure of `q` with that body is in `p'`;
     * when `r0` has none, no run of `PassiveVC.verifyCFG q g`, from an entry related by
       `SymExecEntry p q E` where it satisfies `CFGPre` and `CFGInitEnvWF`, claims a failure
@@ -312,7 +281,6 @@ theorem symExecPhase_cfgProc_overapproximatesTraces {options : VerifyOptions}
     {moreFns : Lambda.Factory CoreLParams} {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
     (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {C : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped C ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     {q : Procedure} {md : MetaData Expression}
@@ -327,7 +295,8 @@ theorem symExecPhase_cfgProc_overapproximatesTraces {options : VerifyOptions}
     (htrust : IdentPrefixTrustSound s p)
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
     ∃ E, symExecDeclEnv options p moreFns = some E ∧ ∃ r0,
-      symExecProcRun options p moreFns (symExecFree s p) q = some r0 ∧
+      symExecProcRunWith options p moreFns (symExecFree s p)
+        (policy.getD (MergePolicy.ofMode options.symExecMode)) q = some r0 ∧
       (r0.obligations ≠ [] → Decl.obligationProc q.header.name (symExecOblBody p q r0) ∈
         p'.decls) ∧
       (r0.obligations = [] → SymExecNoFailureCFG p q E g π params) ∧
@@ -343,34 +312,28 @@ theorem symExecPhase_cfgProc_overapproximatesTraces {options : VerifyOptions}
   have hfree := procNamesFree_of_symExecFree_cfg htrust hmem hproc hts0 hb
   have hna : q.body.isAbstract = false := by rw [hb]; rfl
   obtain ⟨hreq, E, hEenv, r0, hrun0, hcomp, hoblMem⟩ :=
-    symExecPhase_procRun hrun hpol hnd hmem hna
+    symExecPhase_procRunWith hrun hnd hmem hna
   have hcyc := cyc_of_requires hreq hmem hb
   have hnc := cfgNoCall_of_requires hreq hmem hb
-  have hspec : ProcSpecTyped q :=
-    ⟨C0, ts0, hts0, hproc.preconditionsTyped, hproc.postconditionsTyped⟩
   have hmono := mono_of_requires hreq hmem
   have hag := wrapProcCFG_annGround hproc.annotTyVarsBound hb hmono
-  have hbt := hproc.bodyTyped
-  rw [hb] at hbt
-  have hscope : CFGScopes q g := by
-    cases hbt with
-    | cfg _ R Γ _ hW => exact ⟨p, C0, ts0, R, Γ, hts0, hW⟩
   have hF := hfac E hEenv
   have hops := hops E hEenv
   refine ⟨E, hEenv, r0, hrun0, hoblMem,
     fun h0 ρ₀ _ hR hCP hwf cfg trace hr hk => ?_,
-    symExecProc_cfg_overapproximatesTraces hb hwfq hcyc hscope hspec hnc hag
-      hcl hfree hEenv hF hops hrun0 hcomp π params⟩
-  · obtain ⟨-, hent⟩ := hR
-    obtain ⟨k, t, e, hk⟩ := hk
-    exact cfg_claim_obligations hb hwfq hcyc hscope hspec hnc hag hfree hEenv hF hops
-      hrun0 hcomp hent hwf hCP hr hk h0
+    symExecProc_cfg_overapproximatesTraces hb hwfq hcyc hproc hts0 hnc hag hcl hfree
+      hEenv hF hops hrun0 hcomp π params⟩
+  obtain ⟨-, hent⟩ := hR
+  obtain ⟨k, t, e, hk⟩ := hk
+  exact (symExecProc_cfg_failingPrefix (πo := π) hb hwfq hcyc hproc hts0 hnc hag hcl
+    hfree hEenv hF hops hrun0 hcomp (markOnlyMd_ext (checkCounts p)) rfl rfl hwf hCP hent hr
+    hk).1 ((markOnlyObls_obligations_eq_nil _ _).2 h0)
 
 open Imperative.Specification.Transform Specification.Analysis in
-/-- **The symexec phase checks every procedure**, structured or CFG, in per-path mode. Let the
-    phase run on a well-typed program `p` (global scopes bind nothing) with output `p'`, and let
-    `q` be a procedure of `p` whose body is not abstract, none of whose formals is named
-    `old x` (`hio`). Assume that the explored factory meets `ExplorerFactoryOK` (`hfac`), that
+/-- **The symexec phase checks every procedure**, structured or CFG, under any merge policy.
+    Let the phase run on a well-typed program `p` (global scopes bind nothing) with output
+    `p'`, and let `q` be a procedure of `p` whose body is not abstract, none of whose formals is
+    named `old x` (`hio`). Assume that the explored factory meets `ExplorerFactoryOK` (`hfac`), that
     `q`'s checked body annotates operators at its instances (`hops`, `ProcOpsOK`) and that the
     recorded identifier prefixes are trusted soundly (`htrust`). Then the declarations of `p`
     evaluate to an environment `E`, and either `p'` has an obligation procedure for `q` whose
@@ -381,7 +344,6 @@ theorem symExecPhase_checks_every_procedure {options : VerifyOptions}
     {moreFns : Lambda.Factory CoreLParams} {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
     (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {C : LContext CoreLParams} {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped C ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     {q : Procedure} {md : MetaData Expression}
@@ -396,7 +358,7 @@ theorem symExecPhase_checks_every_procedure {options : VerifyOptions}
     ∃ E, symExecDeclEnv options p moreFns = some E ∧
       SymExecChecksProc p p' q E π params := by
   rcases hb : q.body with ⟨body, opq⟩ | ⟨g, o⟩ | _
-  · obtain ⟨E, hE, h⟩ := symExecPhase_checks_every_structured_procedure hrun hpol hpwt hts0
+  · obtain ⟨E, hE, h⟩ := symExecPhase_checks_every_structured_procedure hrun hpwt hts0
       hmem hb hio hfac (fun E hE => by have h := hops E hE; simp only [ProcOpsOK, hb] at h; exact h)
       htrust π params
     have hsp := structuredPre_of_run hrun hpwt hts0 hmem hb
@@ -406,7 +368,7 @@ theorem symExecPhase_checks_every_procedure {options : VerifyOptions}
         overapprox_of_structuredPre hsp hov fun _ h => h⟩⟩
     · exact .inr (.inl ⟨body, opq, hb, hno⟩)
   · obtain ⟨E, hE, r0, -, hem, hno, hov⟩ :=
-      symExecPhase_cfgProc_overapproximatesTraces hrun hpol hpwt hts0 hmem hb hio hfac
+      symExecPhase_cfgProc_overapproximatesTraces hrun hpwt hts0 hmem hb hio hfac
         (fun E hE => by have h := hops E hE; simp only [ProcOpsOK, hb] at h; exact h)
         htrust π params
     refine ⟨E, hE, ?_⟩
@@ -444,9 +406,10 @@ private theorem symExecDeclEnv_procOpsOK_of_typed {options : VerifyOptions} {p :
   · trivial
 
 open Imperative.Specification.Transform Specification.Analysis in
-/-- **The symexec phase checks every procedure of a well-typed program**, structured or CFG, run
-    without extra functions: `symExecPhase_checks_every_procedure` for a program well typed from
-    `initTyContext` that declares no datatype and only monomorphic functions. The factory and
+/-- **The symexec phase checks every procedure of a well-typed program**, structured or CFG,
+    under any merge policy, run without extra functions: `symExecPhase_checks_every_procedure`
+    for a program well typed from `initTyContext` that declares no datatype and only monomorphic
+    functions. The factory and
     operator premises are discharged (`symExecDeclEnv_explorerFactoryOK_of_typed`,
     `symExecDeclEnv_procOpsOK_of_typed`); a CFG body's source still needs `PassiveVC.CFGPre`. It
     assumes that no constant in the expressions of `p`'s declarations (`hflit`) or of `q`'s
@@ -455,7 +418,6 @@ theorem symExecPhase_checks_every_procedure_of_typed {options : VerifyOptions}
     {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
     (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
@@ -468,20 +430,19 @@ theorem symExecPhase_checks_every_procedure_of_typed {options : VerifyOptions}
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
     ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecksProc p p' q E π params :=
-  symExecPhase_checks_every_procedure hrun hpol hpwt hts0 hmem hab hio
+  symExecPhase_checks_every_procedure hrun hpwt hts0 hmem hab hio
     (fun _ hE => symExecDeclEnv_explorerFactoryOK_of_typed hpwt hts0 hE hdt hfmono
       (funcBodies_noDataLits hflit))
     (fun _ hE => symExecDeclEnv_procOpsOK_of_typed hpwt hdt hE hmem hlit) htrust π params
 
 open Imperative.Specification.Transform Specification.Analysis in
 /-- **The symexec phase checks every procedure of a well-typed program that declares no function
-    and no datatype**, run without extra functions: `symExecPhase_checks_every_procedure_of_typed`
-    with its conditions on functions vacuous. -/
+    and no datatype**, under any merge policy, run without extra functions:
+    `symExecPhase_checks_every_procedure_of_typed` with its conditions on functions vacuous. -/
 theorem symExecPhase_checks_every_procedure_of_noFuncs {options : VerifyOptions}
     {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {p p' : Program}
     (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     {ts0 : TypeSpec.TypeScopes}
     (hpwt : TypeSpec.ProgramWellTyped initTyContext ts0 p) (hts0 : ∀ x, ts0.find? x = none)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls) (hnf : ∀ d ∈ p.decls, d.funcs = [])
@@ -492,28 +453,26 @@ theorem symExecPhase_checks_every_procedure_of_noFuncs {options : VerifyOptions}
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
     ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecksProc p p' q E π params :=
-  symExecPhase_checks_every_procedure hrun hpol hpwt hts0 hmem hab hio
+  symExecPhase_checks_every_procedure hrun hpwt hts0 hmem hab hio
     (fun _ hE => symExecDeclEnv_explorerFactoryOK_of_typed hpwt hts0 hE hdt
       (fun d hd f hf => by rw [hnf d hd] at hf; cases hf)
       (fun d hd f hf => by rw [hnf d hd] at hf; cases hf))
     (fun _ hE => symExecDeclEnv_procOpsOK_of_typed hpwt hdt hE hmem hlit) htrust π params
 
 open Imperative.Specification.Transform Specification.Analysis in
-/-- **The symexec phase checks every procedure of a program the type checker returns**, run
-    without extra functions: `symExecPhase_checks_every_procedure_of_typed` for the phase run on
-    the output `p` of `Core.typeCheck`, whose typing (`typeCheck_sound_output`,
-    `default_types_find?`) and formals (`typeCheck_output_ioNotOld`) the type checker
-    establishes. What remains: the CFG analyses of the input are correct (`hana`), the run is in
-    per-path mode (`hpol`) with sound trust in the recorded identifier prefixes (`htrust`), `p`
-    declares no datatype (`hdt`) and only monomorphic functions (`hfmono`), and no constant of the
-    declarations' expressions (`hflit`) or of `q`'s checked body (`hlit`) holds a datatype
-    value. -/
+/-- **The symexec phase checks every procedure of a program the type checker returns**, under
+    any merge policy (the path explorer's default mode, `merged`, included), run without extra
+    functions: `symExecPhase_checks_every_procedure_of_typed` for the phase run on the output `p`
+    of `Core.typeCheck`, whose typing (`typeCheck_sound_output`, `default_types_find?`) and
+    formals (`typeCheck_output_ioNotOld`) the type checker establishes. What remains: the run's
+    trust in the recorded identifier prefixes is sound (`htrust`), `p` declares no datatype
+    (`hdt`) and only monomorphic functions (`hfmono`), and no constant of the declarations'
+    expressions (`hflit`) or of `q`'s checked body (`hlit`) holds a datatype value. -/
 theorem symExecPhase_checks_every_procedure_of_typeCheck
     {options tcOptions : VerifyOptions} {policy : Option MergePolicy}
     {s s' : Transform.CoreTransformState} {program p p' : Program}
-    (htc : Core.typeCheck tcOptions program = .ok p) (hana : program.CFGAnalysesCorrect)
+    (htc : Core.typeCheck tcOptions program = .ok p)
     (hrun : (symExecPipelinePhase options Lambda.FactoryG.default policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     (hdt : ∀ b md, Decl.type (.data b) md ∉ p.decls)
     (hfmono : ∀ d ∈ p.decls, ∀ f ∈ d.funcs, f.typeArgs = [])
     (hflit : (p.decls.all fun d => d.ownExprs.all fun e => e.getConsts.all (!·.hasData)) = true)
@@ -523,8 +482,9 @@ theorem symExecPhase_checks_every_procedure_of_typeCheck
     (π : String → Option Procedure) (params : Core.Logic.InitEnvWFParams) :
     ∃ E, symExecDeclEnv options p Lambda.FactoryG.default = some E ∧
       SymExecChecksProc p p' q E π params :=
-  symExecPhase_checks_every_procedure_of_typed hrun hpol
-    (typeCheck_sound_output tcOptions program p htc hana).1 default_types_find? hdt hfmono hflit
+  symExecPhase_checks_every_procedure_of_typed hrun
+    (typeCheck_sound_output tcOptions program p htc
+      (Program.CFGAnalysesCorrect.of_correct program)).1 default_types_find? hdt hfmono hflit
     hmem hab (typeCheck_output_ioNotOld tcOptions program p _ _ htc q md hmem) hlit htrust π params
 
 end -- public section

@@ -68,6 +68,7 @@ procedure remove(s: Slab, key: int) returns (v: int)
   s#nextFree := seqUpdate(s#nextFree, key, s#freeHead);
   s#freeHead := key
 };
+// current cortex-verify: missing L48 error: precondition could not be proved
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -132,4 +133,5 @@ procedure remove(s: Slab, key: int) returns (v: int)
   s#nextFree := seqUpdate(s#nextFree, key, s#freeHead);
   s#freeHead := key
 };
+// current cortex-verify: missing L51 error: precondition could not be proved
 #end

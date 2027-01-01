@@ -19,6 +19,11 @@ import Strata.Util.DecidableEqProps
 import Strata.Util.NameProofs
 import Strata.Util.ListUtilsProps
 import Strata.DL.Imperative.CFGProps
+public import Strata.Languages.Core.PathExplorer.Triple
+import all Strata.DL.Imperative.InterpreterConfig
+import all Strata.DL.Imperative.Interpreter
+import all Strata.DL.Imperative.InterpreterCFG
+import all Strata.Languages.Core.SymExec
 
 /-! # Properties of the path explorer: merging, and options at their defaults
 
@@ -34,10 +39,23 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `mergeEnvs_pc`, `mergeEnvs_pc_of_branch`: if the merged path condition holds under a model,
   the guard holds and the then-branch's path condition does, or the guard fails and the
   else-branch's does; and conversely. Every entry a branch added is under the guard
-  (`guardEntries`); definitions are kept apart, unguarded (`mergeDefs`).
+  (`guardEntries`, `mergeEnvs_pc_eq`); definitions are kept apart, unguarded (`mergeDefs`).
+* `mergeEnvs_get`, `mergeEnvs_diffs`: at a merge of two stores with one base, every variable the
+  merged store binds is bound by both, and holds their value when they agree and the `if` of the
+  guard over their two values when they don't; every merged value the merge reports is that `if`.
+* `mergeEnvs_pcTrue_then`, `mergeEnvs_pcTrue_else`: under a valuation that makes one branch's path
+  condition true and under which the other branch's entries denote Booleans, the merged path
+  condition is true.
+* `mergeBranches_next`: a merge's counter is at least the one it starts from.
+* `Result.mem_obligations_of_node`: an obligation of a node of a result's tree is one of the
+  result's obligations.
+* `Result.mem_node_of_mem_obligations`: an obligation of a result is an obligation of one of
+  its tree's nodes.
 * `nameJoinValues_spec`: naming the merged values adds their definitions `s := v`, with fresh
   symbols `s` from the run's prefix and counter, to the path's definitions, binds each named
   variable to its symbol, and leaves the path condition as it is.
+* `mergeEnvs_store_base`, `nameJoinValues_base`: a merge keeps the then-branch's base store, and
+  a join's naming keeps the store's base.
 * `mergeEnvs_memoSound`, `nameJoinValues_memoSound`: a merge and a join's naming keep the memo
   invariant (`MemoSound`): every symbol the memo records is defined on the path.
 * `nameJoinValues_meaning`: every valuation under which the path condition and the definitions
@@ -49,16 +67,25 @@ environments (`mergeEnvs`), which `mergeBranches` runs for every kind of configu
 * `Polarity`: a model for the denotational semantics that the per-body coverage theorems accept
   (`polarity_locInsensitive`, `polarity_negSound`, `polarity_not_false`) and that agrees with
   the denotation on terms that denote Booleans (`polarity_iff_denTrue`, `pcHolds_polarity_iff`).
-* `DenTrue`: a condition denotes `true`; a condition and its negation never both do
-  (`denTrue_negate`), conditions equal up to source locations do alike
+* `DenTrue`: a condition denotes `true`; its negation does exactly where it denotes `false`
+  (`denTrue_negate_iff`), so a condition and its negation never both do (`denTrue_negate`),
+  conditions equal up to source locations do alike
   (`denTrue_locInsensitive`), and a literal `false` never does (`denTrue_not_false`).
 * `pcHolds_append`: a path condition with entries in front holds iff the old one and the
   entries do.
 * `mergeEnvs_shape`: a merge succeeds only on branches whose path conditions end in the guard
   (then-branch) or its negation (else-branch) above one shared prefix of the fork's length.
+* `mem_mergeDefs`, `mem_mergeDefs_left`: every merged definition is one of a branch, and every
+  definition of the then-branch is a merged one.
+* `ForkBase`, `mergeBranches_forkBase`: a merge succeeds only on branches that agree on the
+  definitions and choices they had at the fork; then every definition of the else-branch is a
+  merged one (`ForkBase.mem_mergeDefs_right`).
+* `mergeBranches_types`: the two branches of a merge record one declared type for every variable
+  whose values differ.
 * `mergeChoices_nil`: a merge of branches that made no choices keeps the record of choices.
 * `Entry.with_node_zero`: a start entry at node `0` is the entry `exploreWith` starts from.
-* `MergePolicy.never_merges`: the policy that never merges agrees to merge at no join.
+* `MergePolicy.never_merges`: the policy that never merges agrees to merge at no join
+  (`MergePolicy.Merges`).
 
 What each kind of configuration brings to a merge: a structured path its terminal environment
 (`structuredShape_joinEnv_setJoinEnv`); a CFG path its environment without the locals that no block
@@ -76,6 +103,17 @@ The CFG `wrapCFG` makes of a CFG body `g`: its labels are its entry (`wrapEntry`
 and its exit (`wrapExit`), fresh for `g` (`wrapCFG_keys`, `wrapCFG_nodup`); each block is its
 entry block, a block of `g` with each `finish` made a jump to the exit (`WrapT`), or its exit
 block (`mem_wrapCFG`, `wrapCFG_lookup`, `wrapCFG_lookup_entry`, `wrapCFG_lookup_exit`).
+
+What placing paths keeps, by one induction over `placeF` and `joinBranchesF` for every fuel
+(`placeF_keeps`, `joinBranchesF_keeps`), from what each of their cases keeps (`LoopKeeps`).
+
+Every path of a run reads the base store it started from. One base command keeps every
+property of the store that binding the variable it declares and rebinding a bound one keep
+(`stepBase_keeps`). A structured step keeps `StmtBase` (`structuredShape_step_base`; every
+frame on the spine records its block's names, `IConfig.Opened`), a CFG step keeps the base
+store (`cfgShape_step_base`) and the CFG it runs (`cfgShape_step_graph`), and a merge keeps
+the then-branch's base (`mergeBranches_base`, `structuredShape_mergeBranches_base`,
+`cfgShape_mergeBranches_base`, for a body that gives a merge's store, `JoinStore`).
 -/
 
 namespace Core.SymExec
@@ -146,9 +184,33 @@ theorem mergeBranches_eq {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape s
   · rename_i ea eb hea heb
     split at h
     · rename_i em st ds hm
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
-      exact ⟨ea, eb, em, st, ds, hea, heb, hm, rfl, rfl, rfl, rfl, rfl⟩
+      split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+        exact ⟨ea, eb, em, st, ds, hea, heb, hm, rfl, rfl, rfl, rfl, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- The two branches of a merge record one declared type for every variable whose values
+    differ: each pair of the merged values `ds` that `mergeEnvs` reports. -/
+theorem mergeBranches_types {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C}
+    {j : Join} {next : Nat} {a b m : Entry C σ} {n u k : Nat}
+    (h : mergeBranches sh j next a b = some (m, n, u, k)) :
+    ∃ ea eb em st ds, sh.merging.joinEnv a.cfg = some ea ∧ sh.merging.joinEnv b.cfg = some eb ∧
+      mergeEnvs j (sh.merging.dropAtJoin j.site ea) (sh.merging.dropAtJoin j.site eb) a.st b.st =
+        some (em, st, ds) ∧ ∀ p ∈ ds, a.st.types[p.1]? = b.st.types[p.1]? := by
+  unfold mergeBranches at h
+  split at h
+  · rename_i ea eb hea heb
+    split at h
+    · rename_i em st ds hm
+      split at h
+      · rename_i hall
+        refine ⟨ea, eb, em, st, ds, hea, heb, hm, fun p hp => ?_⟩
+        have := List.all_eq_true.1 hall p hp
+        simpa using this
+      · cases h
     · cases h
   · cases h
 
@@ -160,8 +222,10 @@ private theorem mergeBranches_joins {scfg : ExploreCfg} {C σ : Type} {sh : Proc
   unfold mergeBranches at h
   split at h
   · split at h
-    · simp only [Option.some.injEq, Prod.mk.injEq] at h
-      rw [← h.1]
+    · split at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        rw [← h.1]
+      · cases h
     · cases h
   · cases h
 
@@ -188,6 +252,61 @@ theorem structuredShape_joinEnv_setJoinEnv {scfg : ExploreCfg} (c : StmtConfig s
     | .terminal e => some e
     | _ => none) = some e
   rw [deepest_replaceDeepest_terminal]
+
+/-- The environment of a structured configuration is that of its innermost configuration. -/
+private theorem getEnv_deepest {scfg : ExploreCfg} (c : StmtConfig scfg) :
+    letI := symLang scfg
+    (deepest c).getEnv = c.getEnv := by
+  letI := symLang scfg
+  induction c with
+  | seq i r ih => simp only [deepest, IConfig.getEnv]; exact ih
+  | seqs i k ih => simp only [deepest, IConfig.getEnv]; exact ih
+  | block l f i ih => simp only [deepest, IConfig.getEnv]; exact ih
+  | _ => rfl
+
+/-- A structured configuration waiting at a join has the join's environment. -/
+theorem structuredShape_env_joinEnv {scfg : ExploreCfg} {c : StmtConfig scfg}
+    {e : @IEnv Expression (symLang scfg)}
+    (h : (structuredShape scfg).merging.joinEnv c = some e) :
+    (structuredShape scfg).env c = e := by
+  letI := symLang scfg
+  have h' : (match deepest c with
+    | .terminal e => some e
+    | _ => none) = some e := h
+  show c.getEnv = e
+  rw [← getEnv_deepest]
+  revert h'
+  cases deepest c with
+  | terminal e' => intro h'; cases h'; rfl
+  | _ => intro h'; cases h'
+
+/-- The structured configuration a merge continues at has the merged environment. -/
+theorem structuredShape_env_setJoinEnv {scfg : ExploreCfg} (c : StmtConfig scfg)
+    (e : @IEnv Expression (symLang scfg)) :
+    (structuredShape scfg).env ((structuredShape scfg).merging.setJoinEnv c e) = e := by
+  letI := symLang scfg
+  show (replaceDeepest c (.terminal e)).getEnv = e
+  rw [← getEnv_deepest, deepest_replaceDeepest_terminal]
+  rfl
+
+/-- A CFG configuration waiting at a join has the join's environment. -/
+theorem cfgShape_env_joinEnv {scfg : ExploreCfg} (g : Core.DetCFG) {c : BlockConfig scfg}
+    {e : @IEnv Expression (symLang scfg)} (h : (cfgShape scfg g).merging.joinEnv c = some e) :
+    (cfgShape scfg g).env c = e := by
+  cases c with
+  | atBlock => cases h; rfl
+  | inBlock => cases h
+  | terminal => cases h; rfl
+
+/-- The CFG configuration a merge continues at has the merged environment. -/
+theorem cfgShape_env_setJoinEnv {scfg : ExploreCfg} (g : Core.DetCFG) {c : BlockConfig scfg}
+    {e0 : @IEnv Expression (symLang scfg)} (h : (cfgShape scfg g).merging.joinEnv c = some e0)
+    (e : @IEnv Expression (symLang scfg)) :
+    (cfgShape scfg g).env ((cfgShape scfg g).merging.setJoinEnv c e) = e := by
+  cases c with
+  | atBlock => rfl
+  | inBlock => cases h
+  | terminal => rfl
 
 /-- The locals a merge at block `j` leaves out, given the dominators `dom` and each block's
     declared locals `decls`: those declared in a block that does not dominate `j` and in no block
@@ -284,6 +403,258 @@ theorem cfgShape_dropAtJoin_block {scfg : ExploreCfg} (g : Core.DetCFG) (j : Str
     · rename_i t h
       rw [foldl_insert_thunk _ _ _ (by simp) j t h, localsOutOfScope_filter]
     · exact localsOutOfScope_filter _ _ _
+
+/-- What a CFG path brings to a merge keeps its base store, and binds only variables the path
+    binds, to the path's values. -/
+theorem cfgShape_dropAtJoin_sub {scfg : ExploreCfg} (g : Core.DetCFG) (s : JoinSite)
+    (e : @IEnv Expression (symLang scfg)) :
+    letI := symLang scfg
+    ((cfgShape scfg g).merging.dropAtJoin s e).store.base = e.store.base ∧
+      ∀ x v, ((cfgShape scfg g).merging.dropAtJoin s e).store.get x = some v →
+        e.store.get x = some v := by
+  letI := symLang scfg
+  cases s with
+  | block j =>
+    obtain ⟨h1, h2⟩ := cfgShape_dropAtJoin_block g j e
+    refine ⟨h1, fun x v hv => ?_⟩
+    rw [h2] at hv
+    unfold RStore.dropVars at hv
+    split at hv
+    · cases hv
+    · exact hv
+  | _ => exact ⟨rfl, fun _ _ hv => hv⟩
+
+section BaseStore
+
+variable {scfg : ExploreCfg}
+
+/-! ## One base store for every path
+
+Every path of a run reads the store it started from under its own writes (`IStore.base`): a
+base command keeps every store property its writes keep (`stepBase_keeps`), a step writes only
+over the base (`IStore.update`), and leaves a block through a frame that records the block's
+names (`ScopeFrame.exit_base`), as every frame the explorer opens does (`IConfig.Opened`). So a
+path invariant can carry the base store (`structuredShape_step_base`, `cfgShape_step_base`). A
+CFG step also runs the CFG of the configuration it steps from (`cfgShape_step_graph`). A merge
+keeps the then-branch's base: section *A merge keeps the base store* below. -/
+
+section Base
+
+variable {c : ExploreCfg}
+
+/-- One base command gives a store that meets `Q` when the store it starts from meets `Q`,
+    when binding the variable an initialization declares, to any value, gives a store that
+    meets `Q`, and when rebinding a variable a store binds keeps `Q`. -/
+theorem stepBase_keeps (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (base : Imperative.Cmd Expression) (Q : @IStore Expression (symLang c) → Prop) :
+    letI := symLang c
+    Q env.store →
+    (∀ name ty e md v, base = .init name ty e md → Q (env.store.update name v)) →
+    (∀ σ x v w, Q σ → σ.get x = some v → Q (σ.update x w)) →
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (stepBase c fuel env base)
+      (fun σ' _ => Q σ') := by
+  letI := symLang c
+  letI := forkEffects c (havocName base)
+  intro hrefl hinit hname
+  have hstore : ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
+      (stepBaseCmdStore (m := ForkM) fuel env.factory env.store base) (fun σ' _ => Q σ') :=
+    ForkM.Triple.stepBaseCmdStore fuel env.factory env.store base
+      (fun _ _ _ _ _ h _ _ _ _ => hinit _ _ _ _ _ h)
+      (fun _ _ _ h _ => (ForkM.Triple.triv _).post fun _ _ _ => hinit _ _ _ _ _ h)
+      (fun _ _ _ _ _ _ hold _ _ _ => hname _ _ _ _ hrefl hold)
+      (fun _ _ _ _ _ hold _ => (ForkM.Triple.triv _).post fun _ _ _ => hname _ _ _ _ hrefl hold)
+      fun _ _ _ _ _ => ⟨fun _ _ => ForkM.Triple.triv _, fun _ _ => hrefl⟩
+  unfold stepBase
+  refine hstore.bind fun σ' => ?_
+  dsimp only
+  split
+  · split
+    · rename_i hv
+      exact (ForkM.Triple.nameValue (Q := fun _ _ => Q σ') _ _
+        (fun _ h _ => h) (fun _ _ _ h _ _ _ => h) fun _ _ h _ _ _ => ⟨trivial, trivial, h⟩).bind
+        fun _ => ForkM.Triple.pure _ fun _ h => hname _ _ _ _ h hv
+    · exact ForkM.Triple.pure _ fun _ h => h
+  · exact ForkM.Triple.pure _ fun _ h => h
+
+/-- One base command keeps the store's base. -/
+private theorem base_stepBase (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (base : Imperative.Cmd Expression) :
+    letI := symLang c
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (stepBase c fuel env base)
+      (fun σ' _ => σ'.base = env.store.base) := by
+  letI := symLang c
+  exact stepBase_keeps fuel env base (fun σ' => σ'.base = env.store.base) rfl
+    (fun _ _ _ _ _ _ => rfl) fun _ _ _ _ h _ => h
+
+/-- A command step gives configurations whose frames record their names (`IConfig.Opened`), with
+    the store's base. -/
+private theorem base_symStepCmd (fuel : Nat) (env : @IEnv Expression (symLang c))
+    (cmd : Command) :
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True) (symStepCmd c fuel env cmd)
+      (fun k _ => (letI := symLang c; k.Opened ∧ k.getEnv.store.base = env.store.base)) := by
+  letI := symLang c
+  cases cmd with
+  | call _ _ _ => exact ForkM.Triple.throw _
+  | cmd base =>
+    show ForkM.Triple c _ _ _ (stepBase c fuel env base >>= fun store => pure _) _
+    exact (base_stepBase fuel env base).bind fun _ => ForkM.Triple.pure _ fun _ h => ⟨trivial, h⟩
+
+/-- One `stepInterp` step from a configuration whose frames record their names gives
+    configurations whose frames do, with the same base store. -/
+private theorem base_stepInterp (fuel : Nat) (k : StmtConfig c) :
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => (letI := symLang c; k.Opened))
+      (@stepInterp Expression Command ForkM _ _ _ (symLang c) _ _ (forkEffects c) _ _
+        (symStepCmd c) fuel k)
+      (fun k' _ => (letI := symLang c;
+        k'.Opened ∧ k'.getEnv.store.base = k.getEnv.store.base)) := by
+  letI := symLang c
+  induction k with
+  | stmt stmt env =>
+    cases stmt with
+    | cmd cmd =>
+      exact (base_symStepCmd fuel env cmd).conseq (fun _ _ => trivial) fun _ _ h => h
+    | block l body md => exact ForkM.Triple.pure _ fun _ _ => ⟨⟨rfl, trivial⟩, rfl⟩
+    | ite g t e md =>
+      exact (ForkM.Triple.triv _).conseq (fun _ _ => trivial) (fun _ _ h => h) |>.bind
+        fun _ => ForkM.Triple.pure _ fun _ _ => ⟨⟨rfl, trivial⟩, rfl⟩
+    | loop g m i body md =>
+      refine ((ForkM.Triple.triv _).conseq (fun _ _ => trivial) fun _ _ h => h).bind
+        fun _ => ForkM.Triple.pure _ fun _ _ => ?_
+      split
+      · exact ⟨⟨rfl, trivial⟩, rfl⟩
+      · exact ⟨trivial, rfl⟩
+    | exit l md => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+  | stmts ss env =>
+    match ss with
+    | [] => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | [s] => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | s :: s' :: rest => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+  | terminal => exact ForkM.Triple.pure _ fun _ h => ⟨h, rfl⟩
+  | exiting => exact ForkM.Triple.pure _ fun _ h => ⟨h, rfl⟩
+  | seq inner rest ih =>
+    cases inner with
+    | terminal env => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | exiting l env => exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | _ => exact ih.bind fun _ => ForkM.Triple.pure _ fun _ h => h
+  | seqs inner k ih =>
+    cases inner with
+    | terminal env => cases k <;> exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | exiting l env => cases k <;> exact ForkM.Triple.pure _ fun _ _ => ⟨trivial, rfl⟩
+    | _ =>
+      refine ih.bind fun i => ?_
+      cases i <;> exact ForkM.Triple.pure _ fun _ h => h
+  | block label frame inner ih =>
+    cases inner with
+    | terminal env =>
+      exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+    | exiting l env =>
+      show ForkM.Triple c _ _ _ (if label = some l then pure _ else pure _) _
+      split
+      · exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+      · exact ForkM.Triple.pure _ fun _ h => ⟨trivial, ScopeFrame.exit_base frame _ h.1⟩
+    | _ =>
+      refine ForkM.Triple.of_pre (fun _ h => h.1) fun hf => ?_
+      refine (ih.conseq (fun _ h => h.2) fun _ _ h => h).bind fun _ =>
+        ForkM.Triple.pure _ fun _ h => ⟨⟨?_, h.1⟩, h.2⟩
+      rw [ScopeFrame.record_defined_isSome]; exact hf
+
+/-- One `stepInterpCFG` step keeps the store's base and the CFG: an outcome reads the base store
+    the configuration it steps from reads, and, if it is not terminal, runs its CFG. -/
+private theorem baseGraph_stepInterpCFG (fuel : Nat) (k : BlockConfig c) :
+    ForkM.Triple c (fun _ => True) (fun _ _ => True) (fun _ => True)
+      (@stepInterpCFG Expression String Command ForkM _ _ (symLang c) _ (forkEffects c) _ _ _
+        (@StepCmdM.toStore Expression (symLang c) Command ForkM _ (symStepCmd c)) fuel k)
+      (fun k' _ => (letI := symLang c; k'.env.store.base = k.env.store.base) ∧
+        ∀ g', BlockConfig.graph? k' = some g' → BlockConfig.graph? k = some g') := by
+  letI := symLang c
+  cases k with
+  | atBlock g t ρ =>
+    simp only [stepInterpCFG]
+    split
+    · exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+    · exact ForkM.Triple.throw _
+  | inBlock g t cs tr ρ =>
+    cases cs with
+    | cons cmd cs =>
+      exact ((base_symStepCmd fuel _ cmd).bind fun r =>
+        ForkM.Triple.pure (Q := fun (σ' : @IStore Expression (symLang c)) _ =>
+          σ'.base = ρ.store.base) _
+          fun _ h => h.2).bind fun _ => ForkM.Triple.pure _ fun _ h => ⟨h, fun _ h => h⟩
+    | nil =>
+      cases tr with
+      | condGoto p lt lf md =>
+        simp only [stepInterpCFG, InterpMeter.evalE_unmetered]
+        split
+        · split
+          · exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+          · exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+          · exact (ForkM.Triple.branch _ _ _ (fun _ _ _ _ => trivial) fun _ _ _ _ _ _ _ =>
+              ⟨trivial, trivial, trivial⟩).bind fun _ =>
+                ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+        · exact ForkM.Triple.throw _
+      | nondetGoto lt lf md =>
+        simp only [stepInterpCFG]
+        refine (ForkM.Triple.choose (Q := fun _ _ => True) _ _ _ _ fun _ _ _ _ _ =>
+          ⟨trivial, trivial, trivial⟩).bind
+          fun _ => ?_
+        split
+        · exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+        · exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+        · exact (ForkM.Triple.branch _ _ _ (fun _ _ _ _ => trivial) fun _ _ _ _ _ _ _ =>
+            ⟨trivial, trivial, trivial⟩).bind fun _ =>
+              ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => h⟩
+      | finish md => exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => by cases h⟩
+  | terminal ρ => exact ForkM.Triple.pure _ fun _ _ => ⟨rfl, fun _ h => by cases h⟩
+
+end Base
+
+/-- A structured configuration reads the base store `b`, and every frame on its spine records
+    its block's names (`IConfig.Opened`), as every frame the explorer opens does. -/
+@[expose] def StmtBase (b : RStore Expression) (c : StmtConfig scfg) : Prop :=
+  letI := symLang scfg
+  c.Opened ∧ c.getEnv.store.base = b
+
+/-- **A structured step keeps the base store**: from a configuration with `StmtBase b`, every
+    outcome that continues has `StmtBase b`. -/
+theorem structuredShape_step_base {b : RStore Expression} (fuel : Nat) (c : StmtConfig scfg)
+    (st : PathState) (hc : StmtBase b c) :
+    ∀ x ∈ (structuredShape scfg).step fuel c scfg st, ∀ c', x.1 = .ok c' → StmtBase b c' := by
+  intro x hx c' hc'
+  obtain ⟨-, -, h⟩ := base_stepInterp fuel c st hc.1 trivial x hx
+  obtain ⟨h1, h2⟩ := h c' hc'
+  exact ⟨h1, h2.trans hc.2⟩
+
+/-- **A CFG step keeps the base store**: every outcome that continues reads the base store the
+    configuration it steps from reads. -/
+theorem cfgShape_step_base (g : Core.DetCFG) (fuel : Nat) (c : BlockConfig scfg)
+    (st : PathState) :
+    letI := symLang scfg
+    ∀ x ∈ (cfgShape scfg g).step fuel c scfg st, ∀ c', x.1 = .ok c' →
+      ((cfgShape scfg g).env c').store.base = ((cfgShape scfg g).env c).store.base := by
+  intro x hx c' hc'
+  exact ((baseGraph_stepInterpCFG fuel c st trivial trivial x hx).2.2 c' hc').1
+
+/-- **A CFG step keeps the CFG**: every outcome that continues and is not terminal runs the
+    CFG the configuration it steps from runs. -/
+theorem cfgShape_step_graph (g : Core.DetCFG) (fuel : Nat) (c : BlockConfig scfg)
+    (st : PathState) :
+    ∀ x ∈ (cfgShape scfg g).step fuel c scfg st, ∀ c', x.1 = .ok c' →
+      ∀ g', BlockConfig.graph? c' = some g' → BlockConfig.graph? c = some g' := by
+  intro x hx c' hc'
+  exact ((baseGraph_stepInterpCFG fuel c st trivial trivial x hx).2.2 c' hc').2
+
+/-- Replacing the innermost configuration by a terminal one keeps the frames on the spine. -/
+private theorem opened_replaceDeepest (k : StmtConfig scfg) (e : @IEnv Expression (symLang scfg))
+    (h : (letI := symLang scfg; k.Opened)) :
+    (letI := symLang scfg; (replaceDeepest k (.terminal e)).Opened) := by
+  letI := symLang scfg
+  induction k with
+  | seq i r ih => exact ih h
+  | seqs i k ih => exact ih h
+  | block l f i ih => exact ⟨h.1, ih h.2⟩
+  | _ => trivial
+
+end BaseStore
 
 /-- When `acyclic` is true, the join `nestJoin` picks under an innermost open join at block `h`
     is block `h` or a block `y` with `reaches y h`. -/
@@ -455,6 +826,45 @@ private theorem foldlM_diffs_mem {scfg : ExploreCfg} (g : Expression.Expr)
             subst hp
             exact ⟨va, vb, hka, hkb, rfl⟩
 
+/-- When the comparison of two stores over the variables `ks` succeeds, each of them is bound in
+    both stores or in neither. -/
+private theorem foldlM_diffs_dom {scfg : ExploreCfg} (g : Expression.Expr)
+    (sa sb : @IStore Expression (symLang scfg)) :
+    letI := symLang scfg
+    ∀ (ks : List CoreIdent) (acc diffs : List (CoreIdent × Expression.Expr)),
+      List.foldlM
+        (fun acc k =>
+          match sa.get k, sb.get k with
+          | some va, some vb =>
+            some (if va.beqIgnoringMetadata vb = true then acc
+              else acc ++ [(k, LExpr.ite symExecLoc g va vb)])
+          | none, none => some acc
+          | _, _ => none) acc ks = some diffs →
+      ∀ k ∈ ks, (sa.get k).isSome = (sb.get k).isSome := by
+  letI := symLang scfg
+  intro ks
+  induction ks with
+  | nil => intro _ _ _ k hk; cases hk
+  | cons k ks ih =>
+    intro acc diffs hf k' hk'
+    simp only [List.foldlM_cons] at hf
+    rcases List.mem_cons.1 hk' with rfl | hk'
+    · revert hf
+      cases hka : sa.get k' <;> cases hkb : sb.get k' <;> intro hf <;> simp_all
+    · revert hf
+      cases hka : sa.get k with
+      | none =>
+        cases hkb : sb.get k with
+        | none => intro hf; exact ih acc diffs hf k' hk'
+        | some vb => intro hf; simp at hf
+      | some va =>
+        cases hkb : sb.get k with
+        | none => intro hf; simp at hf
+        | some vb =>
+          intro hf
+          simp only [Option.bind_eq_bind, Option.bind_some] at hf
+          exact ih _ diffs hf k' hk'
+
 /-- At a merge, each variable that both branches bind keeps its value when the branches agree
     on it (ignoring source locations), and becomes `if guard then va else vb` when they don't.
     Both stores must start from the same base store, as every path of one run does. -/
@@ -533,6 +943,90 @@ theorem mergeEnvs_store_denote {scfg : ExploreCfg} {j : Join}
     cases LExpr.denote tc op fv vt .nil j.guard .bool hg <;> rfl
   · rw [ite_eq_right_of_eq_false _ _ (eq_false hab)]
     exact ⟨.ite hg ha hb, denote_ite .nil hg ha hb _⟩
+
+/-- At a merge of two stores with one base, every variable the merged store binds is bound by
+    both, to `va` and `vb`, and holds `va` when they agree on it (ignoring source locations) and
+    `if guard then va else vb` when they don't. -/
+theorem mergeEnvs_get {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) :
+    letI := symLang scfg
+    ea.store.base = eb.store.base →
+    ∀ {x : CoreIdent} {w : Expression.Expr}, em.store.get x = some w →
+      ∃ va vb, ea.store.get x = some va ∧ eb.store.get x = some vb ∧
+        w = (if va.beqIgnoringMetadata vb = true then va
+          else LExpr.ite symExecLoc j.guard va vb) := by
+  letI := symLang scfg
+  intro hbase x w hw
+  have hsome : (ea.store.get x).isSome ∧ (eb.store.get x).isSome := by
+    obtain ⟨diffs, hd, hem, -, -⟩ := mergeEnvs_some h
+    have hfold := foldlM_diffs j.guard ea.store eb.store _ [] diffs []
+      (by intro y; simp) hd x
+    simp only [List.nil_append] at hfold
+    have hw' : (diffs.foldl (fun σ x => σ.update x.fst x.snd) ea.store).get x = some w := by
+      rw [hem] at hw; exact hw
+    rw [hfold] at hw'
+    split at hw'
+    · rename_i hx
+      have hdom := foldlM_diffs_dom j.guard ea.store eb.store _ [] diffs hd x hx
+      have ha : (ea.store.get x).isSome := by
+        unfold mergedVal at hw'
+        split at hw'
+        · rename_i va vb hva hvb; rw [hva]; rfl
+        · rw [hw']; rfl
+      exact ⟨ha, hdom ▸ ha⟩
+    · rename_i hx
+      rw [List.mem_append, List.mem_filter] at hx
+      have hwa : x ∉ ea.store.writes.keys := fun h => hx (Or.inl h)
+      have hna : InterpLang.writesFind? ea.store.writes x = none := by
+        show StoreWrites.find? _ _ = none
+        unfold StoreWrites.find?
+        exact Std.TreeMap.getElem?_eq_none (fun h => hwa (Std.TreeMap.mem_keys.2 h))
+      have hnb : InterpLang.writesFind? eb.store.writes x = none := by
+        show StoreWrites.find? _ _ = none
+        unfold StoreWrites.find?
+        refine Std.TreeMap.getElem?_eq_none (fun h => hx (Or.inr ⟨Std.TreeMap.mem_keys.2 h, ?_⟩))
+        rw [Bool.not_eq_true', Bool.eq_false_iff]
+        exact fun hc => hwa (Std.TreeMap.mem_keys.2 (Std.TreeMap.contains_iff_mem.1 hc))
+      have heq : eb.store.get x = ea.store.get x := by
+        simp only [IStore.get, hna, hnb]; rw [hbase]
+      have ha : (ea.store.get x).isSome := by rw [hw']; rfl
+      exact ⟨ha, heq ▸ ha⟩
+  obtain ⟨va, hva⟩ := Option.isSome_iff_exists.1 hsome.1
+  obtain ⟨vb, hvb⟩ := Option.isSome_iff_exists.1 hsome.2
+  rw [mergeEnvs_store h hbase hva hvb] at hw
+  exact ⟨va, vb, hva, hvb, (Option.some.inj hw).symm⟩
+
+/-- Every merged value a merge reports is `if guard then va else vb`, for the values `va` and
+    `vb` the two stores bind. -/
+theorem mergeEnvs_diffs {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) :
+    letI := symLang scfg
+    ∀ p ∈ ds, ∃ va vb, ea.store.get p.1 = some va ∧ eb.store.get p.1 = some vb ∧
+      p.2 = LExpr.ite symExecLoc j.guard va vb := by
+  letI := symLang scfg
+  obtain ⟨diffs, hd, -, -, hds⟩ := mergeEnvs_some h
+  rw [hds]
+  exact foldlM_diffs_mem j.guard ea.store eb.store _ [] diffs (by simp) hd
+
+/-- A merge keeps the then-branch's base store. -/
+theorem mergeEnvs_store_base {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) :
+    letI := symLang scfg
+    em.store.base = ea.store.base := by
+  letI := symLang scfg
+  obtain ⟨diffs, -, rfl, -, -⟩ := mergeEnvs_some h
+  suffices H : ∀ (l : List (CoreIdent × Expression.Expr)) (s : @IStore Expression (symLang scfg)),
+      (l.foldl (fun σ x => σ.update x.fst x.snd) s).base = s.base from H diffs _
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons p l ih => intro s; exact ih (s.update p.1 p.2)
 
 /-- The entries `guardEntries` returns are those of `own`, each under `wrap`. -/
 private theorem guardEntries_mem (wrap : Expression.Expr → Expression.Expr)
@@ -666,6 +1160,43 @@ private theorem isNegationOf_eq {ng g : Expression.Expr} (h : isNegationOf ng g 
     rfl
   · cases h
 
+/-- The two branches of a fork agree on what they had at the fork: the definitions left after
+    each branch's own ones (`Join.ownDef`), and the last `j.baseChoices` entries of their
+    records of choices. -/
+def ForkBase (j : Join) (sa sb : PathState) : Prop :=
+  sa.defs.dropWhile j.ownDef = sb.defs.dropWhile j.ownDef ∧
+    sa.choices.drop (sa.choices.length - j.baseChoices) =
+      sb.choices.drop (sb.choices.length - j.baseChoices)
+
+/-- Every merged definition is a definition of one of the branches. -/
+theorem mem_mergeDefs {j : Join} {da db : List Def} {d : Def} (h : d ∈ mergeDefs j da db) :
+    d ∈ da ∨ d ∈ db := by
+  simp only [mergeDefs, List.mem_append] at h
+  rcases h with (h | h) | h
+  · exact .inr ((List.takeWhile_prefix _).subset h)
+  · exact .inl ((List.takeWhile_prefix _).subset h)
+  · exact .inl ((List.dropWhile_suffix _).subset h)
+
+/-- Every definition of the then-branch is a merged definition. -/
+theorem mem_mergeDefs_left {j : Join} {da db : List Def} {d : Def} (h : d ∈ da) :
+    d ∈ mergeDefs j da db := by
+  simp only [mergeDefs, List.mem_append]
+  rw [← List.takeWhile_append_dropWhile (p := j.ownDef) (l := da), List.mem_append] at h
+  rcases h with h | h
+  · exact .inl (.inr h)
+  · exact .inr h
+
+/-- Under `ForkBase`, every definition of the else-branch is a merged definition: its own ones
+    come first, and the rest are the then-branch's. -/
+theorem ForkBase.mem_mergeDefs_right {j : Join} {sa sb : PathState} (h : ForkBase j sa sb)
+    {d : Def} (hd : d ∈ sb.defs) : d ∈ mergeDefs j sa.defs sb.defs := by
+  rw [← List.takeWhile_append_dropWhile (p := j.ownDef) (l := sb.defs), ← h.1,
+    List.mem_append] at hd
+  simp only [mergeDefs, List.mem_append]
+  rcases hd with hd | hd
+  · exact .inl (.inl hd)
+  · exact .inr hd
+
 /-- A merge succeeds only on branches whose path conditions have the form merging relies on:
     the then-branch's is its own entries, then the guard, then a prefix `base` of length
     `j.basePcLen`; the else-branch's is its own entries, then the guard's negation, then the same
@@ -686,6 +1217,9 @@ theorem mergeEnvs_shape {scfg : ExploreCfg} {j : Join}
     · simp [hm] at hc
     · rfl
   unfold mergeShapeOk at hok
+  dsimp only at hok
+  rw [Bool.and_eq_true, Bool.and_eq_true] at hok
+  obtain ⟨⟨hok, -⟩, -⟩ := hok
   generalize hda : sa.pc.drop (sa.pc.length - (j.basePcLen + 1)) = da at hok
   generalize hdb : sb.pc.drop (sb.pc.length - (j.basePcLen + 1)) = db at hok
   match da, db, hok with
@@ -698,6 +1232,26 @@ theorem mergeEnvs_shape {scfg : ExploreCfg} {j : Join}
     · rw [← isNegationOf_eq hgb, ptrFastEq_eq hbb, ← hdb, List.take_append_drop]
   | [], _, hok => simp at hok
   | _ :: _, [], hok => simp at hok
+
+/-- When `mergeEnvs` succeeds, the two branches agree on what they had at the fork
+    (`ForkBase`, which `mergeShapeOk` checks). -/
+private theorem mergeEnvs_base {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)}
+    (h : mergeEnvs j ea eb sa sb = some (em, st, ds)) : ForkBase j sa sb := by
+  unfold mergeEnvs at h
+  split at h
+  · cases h
+  rename_i hc
+  have hok : mergeShapeOk j sa sb = true := by
+    cases hm : mergeShapeOk j sa sb
+    · simp [hm] at hc
+    · rfl
+  unfold mergeShapeOk at hok
+  dsimp only at hok
+  rw [Bool.and_eq_true, Bool.and_eq_true] at hok
+  obtain ⟨⟨-, hd⟩, hc'⟩ := hok
+  exact ⟨ptrFastEq_eq hd, ptrFastEq_eq hc'⟩
 
 /-- If the merged path condition holds under a model, the guard and the then-branch's path
     condition hold, or the guard fails and the else-branch's holds. This needs the model's truth
@@ -883,6 +1437,32 @@ theorem nameJoinValues_spec {scfg : ExploreCfg} (next : Nat)
     rw [h1]
   · simpa only [nameJoinValues] using h4
 
+/-- Naming a join's merged values (`nameJoinValues`) keeps the store's base: it only binds
+    variables over it. -/
+theorem nameJoinValues_base {scfg : ExploreCfg} (next : Nat)
+    (ta tb : Std.TreeMap CoreIdent LMonoTy identCmp)
+    (ds : List (CoreIdent × Expression.Expr)) (env : @IEnv Expression (symLang scfg))
+    (st : PathState) :
+    letI := symLang scfg
+    (nameJoinValues next ta tb ds env st).1.store.base = env.store.base := by
+  letI := symLang scfg
+  have hfold : ∀ (l : List (CoreIdent × Expression.Expr)) (acc : NameAcc scfg),
+      (l.foldl (nameJoinStep (scfg := scfg) ta tb) acc).1.base = acc.1.base := by
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons p l ih =>
+      intro acc
+      rw [List.foldl_cons, ih]
+      obtain ⟨σ0, d0, k0, u0, n0⟩ := acc
+      obtain ⟨x, v⟩ := p
+      rcases nameJoinStep_cases (scfg := scfg) ta tb σ0 d0 k0 u0 n0 x v with
+        ⟨h1, -⟩ | ⟨-, s, -, -, hr⟩ | ⟨ty, hr⟩
+      · exact (congrArg IStore.base h1).trans rfl
+      · exact (congrArg (fun r : NameAcc scfg => r.1.base) hr).trans rfl
+      · exact (congrArg (fun r : NameAcc scfg => r.1.base) hr).trans rfl
+  exact hfold ds _
+
 /-- The name `mkSym pre k _ name` gives the `k`-th symbol for the variable `name`. -/
 @[expose] def symIdent (pre : String) (k : Nat) (name : String) : CoreIdent :=
   ⟨if name.isEmpty then pre ++ toString k else pre ++ name ++ "_" ++ toString k, ()⟩
@@ -939,6 +1519,12 @@ theorem symIdent_index_inj (pre : String) :
   apply Nat.repr_injective
   apply String.ext
   simp [Nat.toList_repr, hdig]
+
+/-- Equal symbols `mkSym pre k ty …` and `mkSym pre k' ty' …` have `k = k'` and `ty = ty'`. -/
+theorem mkSym_index_ty_inj {pre : String} {k k' : Nat} {ty ty' : LMonoTy} {name name' : String}
+    (h : mkSym pre k ty name = mkSym pre k' ty' name') : k = k' ∧ ty = ty' := by
+  simp only [mkSym_eq, LExpr.read.injEq, Option.some.injEq, true_and] at h
+  exact ⟨symIdent_index_inj _ _ _ _ _ h.1, h.2⟩
 
 /-! ## Naming a join's merged values keeps their meaning -/
 
@@ -1274,8 +1860,7 @@ theorem mergeEnvs_memoSound {scfg : ExploreCfg} {j : Join}
   simp only [mergeMemo, mergeDefs]
   refine (ha.mono ?_).foldl_insertDef ?_
   · intro d hd
-    rw [← List.takeWhile_append_dropWhile (p := fun d : Def => decide (d.idx ≥ j.baseNext))
-      (l := sa.defs)] at hd
+    rw [← List.takeWhile_append_dropWhile (p := j.ownDef) (l := sa.defs)] at hd
     simp only [List.mem_append] at hd ⊢
     rcases hd with hd | hd
     · exact .inl (.inr hd)
@@ -1329,20 +1914,33 @@ def DenTrue (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) (e : Ex
     Prop :=
   e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true)
 
+/-- The negation of a condition (`negate`) denotes `true` exactly where the condition denotes
+    `false`. -/
+theorem denTrue_negate_iff {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {g : Expression.Expr} :
+    DenTrue M σ (negate g) ↔ g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp false) := by
+  refine ⟨fun h => ?_, fun hg => ?_⟩
+  · obtain ⟨b, vt, ve, hg, ht, he, -, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).1 h
+    simp only [Core.false, Core.true, LExpr.boolConst] at ht he
+    rw [LExpr.denoteEval_boolConst (T := CoreLParams), Option.some.injEq] at ht he
+    subst ht he
+    cases b
+    · exact hg
+    · exact absurd (SemValue.ofBool_injective hv) (by decide)
+  · unfold DenTrue negate
+    refine (LExpr.denoteEval_ite_iff (T := CoreLParams)).mpr ⟨false,
+      SemValue.ofBool M.model.tcInterp false, SemValue.ofBool M.model.tcInterp true, hg, ?_, ?_,
+      rfl, rfl⟩
+    · show (LExpr.const valueLoc (.boolConst false) : Expression.Expr).denoteEval M σ = _
+      exact LExpr.denoteEval_boolConst (T := CoreLParams)
+    · show (LExpr.const valueLoc (.boolConst true) : Expression.Expr).denoteEval M σ = _
+      exact LExpr.denoteEval_boolConst (T := CoreLParams)
+
 /-- A condition and its negation (`negate`) do not both denote `true`. -/
 theorem denTrue_negate {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
-    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := by
-  intro hg
-  obtain ⟨b, vt, ve, hc, ht, he, _, hv⟩ := (LExpr.denoteEval_ite_iff (T := CoreLParams)).mp h
-  rw [hg] at hc
-  obtain rfl := (SemValue.ofBool_injective (Option.some.inj hc)).symm
-  have : vt = SemValue.ofBool M.model.tcInterp false := by
-    rw [show Core.false = (LExpr.const valueLoc (.boolConst false) : Expression.Expr) from rfl,
-      LExpr.denoteEval_boolConst (T := CoreLParams)] at ht
-    exact (Option.some.inj ht).symm
-  subst this
-  simp only [↓reduceIte] at hv
-  exact Bool.false_ne_true (SemValue.ofBool_injective hv.symm)
+    {g : Expression.Expr} (h : DenTrue M σ (negate g)) : ¬ DenTrue M σ g := fun hg =>
+  Bool.false_ne_true (SemValue.ofBool_injective
+    (Option.some.inj ((denTrue_negate_iff.1 h).symm.trans hg)))
 
 /-- `DenTrue` gives the same truth to conditions equal up to source locations. -/
 theorem denTrue_locInsensitive (M : ModeledFactory CoreLParams) (σ : ValStore CoreLParams) :
@@ -1537,8 +2135,185 @@ theorem Entry.with_node_zero {C σ : Type} {start : Entry C σ} (h : start.node 
   rfl
 
 /-- The policy that never merges agrees to merge at no join. -/
-theorem MergePolicy.never_merges : ¬ ∃ v, MergePolicy.never v = true :=
+theorem MergePolicy.never_merges : ¬ MergePolicy.Merges MergePolicy.never :=
   fun ⟨_, h⟩ => Bool.false_ne_true h
+
+/-! ## The merged path condition -/
+
+/-- An `if` whose guard denotes `true` and whose branches denote Booleans denotes its
+    then-branch. -/
+private theorem denoteEval_ite_true {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {m : ExpressionMetadata} {g t e : Expression.Expr} {bt be : Bool}
+    (hg : g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp true))
+    (ht : t.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt))
+    (he : e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be)) :
+    (LExpr.ite m g t e).denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt) :=
+  (LExpr.denoteEval_ite_iff (T := CoreLParams)).2 ⟨true, _, _, hg, ht, he, rfl, rfl⟩
+
+/-- An `if` whose guard denotes `false` and whose branches denote Booleans denotes its
+    else-branch. -/
+private theorem denoteEval_ite_false {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams}
+    {m : ExpressionMetadata} {g t e : Expression.Expr} {bt be : Bool}
+    (hg : g.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp false))
+    (ht : t.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp bt))
+    (he : e.denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be)) :
+    (LExpr.ite m g t e).denoteEval M σ = some (SemValue.ofBool M.model.tcInterp be) :=
+  (LExpr.denoteEval_ite_iff (T := CoreLParams)).2 ⟨false, _, _, hg, ht, he, rfl, rfl⟩
+
+/-- **The merged path condition holds where the then-branch's does.** Under a valuation that
+    makes the then-branch's path condition true (`PCTrue`) and under which the else-branch's
+    entries denote Booleans (`DenBool`), the merged path condition is true. -/
+theorem mergeEnvs_pcTrue_then {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)} (h : mergeEnvs j ea eb sa sb = some (em, st, ds))
+    {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams} (ha : PCTrue M σ sa.pc)
+    (hb : ∀ q ∈ sb.pc, DenBool M σ q.2.1) : PCTrue M σ st.pc := by
+  obtain ⟨ownA, ownB, base, la, lb, ma, mb, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  have hg := ha _ (by rw [hpa]; exact List.mem_append_right _ List.mem_cons_self)
+  intro p hp
+  rw [mergeEnvs_pc_eq h hpa hpb hlen] at hp
+  rcases List.mem_append.1 hp with hp | hp
+  · rcases List.mem_append.1 hp with hq | hq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+      obtain ⟨b, hbq⟩ := hb q (by rw [hpb]; exact List.mem_append_left _ hq')
+      exact denoteEval_ite_true hg LExpr.denoteEval_boolConst hbq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+      exact denoteEval_ite_true hg (ha q (by rw [hpa]; exact List.mem_append_left _ hq'))
+        LExpr.denoteEval_boolConst
+  · exact ha p (by rw [hpa]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hp))
+
+/-- **The merged path condition holds where the else-branch's does.** Under a valuation that
+    makes the else-branch's path condition true and under which the then-branch's entries denote
+    Booleans, the merged path condition is true. -/
+theorem mergeEnvs_pcTrue_else {scfg : ExploreCfg} {j : Join}
+    {ea eb em : @IEnv Expression (symLang scfg)} {sa sb st : PathState}
+    {ds : List (CoreIdent × Expression.Expr)} (h : mergeEnvs j ea eb sa sb = some (em, st, ds))
+    {M : ModeledFactory CoreLParams} {σ : ValStore CoreLParams} (hb : PCTrue M σ sb.pc)
+    (ha : ∀ q ∈ sa.pc, DenBool M σ q.2.1) : PCTrue M σ st.pc := by
+  obtain ⟨ownA, ownB, base, la, lb, ma, mb, hpa, hpb, hlen⟩ := mergeEnvs_shape h
+  have hg := denTrue_negate_iff.1
+    (hb (lb, negate j.guard, mb) (by rw [hpb]; exact List.mem_append_right _ List.mem_cons_self))
+  intro p hp
+  rw [mergeEnvs_pc_eq h hpa hpb hlen] at hp
+  rcases List.mem_append.1 hp with hp | hp
+  · rcases List.mem_append.1 hp with hq | hq
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownB p).1 hq
+      exact denoteEval_ite_false hg LExpr.denoteEval_boolConst
+        (hb q (by rw [hpb]; exact List.mem_append_left _ hq'))
+    · obtain ⟨q, hq', rfl⟩ := (guardEntries_mem _ ownA p).1 hq
+      obtain ⟨b, haq⟩ := ha q (by rw [hpa]; exact List.mem_append_left _ hq')
+      exact denoteEval_ite_false hg haq LExpr.denoteEval_boolConst
+  · exact hb p (by rw [hpb]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hp))
+
+/-- The two branches of a merge agree on what they had at the fork (`ForkBase`). -/
+theorem mergeBranches_forkBase {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C}
+    {j : Join} {next : Nat} {a b m : Entry C σ} {d u k : Nat}
+    (h : mergeBranches sh j next a b = some (m, d, u, k)) : ForkBase j a.st b.st := by
+  obtain ⟨_, _, _, _, _, -, -, hm, -⟩ := mergeBranches_eq h
+  exact mergeEnvs_base hm
+
+/-! ## A merge keeps the base store -/
+
+section MergeBase
+
+variable {scfg : ExploreCfg} {C σ : Type}
+
+/-- What a kind of body gives a merge's store: a configuration waiting at a join has the join's
+    environment, the configuration a merge continues at has the merged environment, and what a
+    branch brings to a merge (`dropAtJoin`) keeps its base store and binds only variables the
+    branch binds, to the branch's values. -/
+def JoinStore (sh : ProcBodyShape scfg C) : Prop :=
+  letI := symLang scfg
+  (∀ c e, sh.merging.joinEnv c = some e → sh.env c = e) ∧
+  (∀ c e0 e, sh.merging.joinEnv c = some e0 → sh.env (sh.merging.setJoinEnv c e) = e) ∧
+  ∀ site e, (sh.merging.dropAtJoin site e).store.base = e.store.base ∧
+    ∀ x v, (sh.merging.dropAtJoin site e).store.get x = some v → e.store.get x = some v
+
+/-- **A merge keeps the then-branch's base store**, for a kind of body that gives a merge's store
+    (`JoinStore`). -/
+theorem mergeBranches_base {sh : ProcBodyShape scfg C} (hS : JoinStore sh) {j : Join} {n : Nat}
+    {a b m : Entry C σ} {d u n' : Nat} (h : mergeBranches sh j n a b = some (m, d, u, n')) :
+    letI := symLang scfg
+    (sh.env m.cfg).store.base = (sh.env a.cfg).store.base := by
+  letI := symLang scfg
+  obtain ⟨ea, eb, em, st, ds, hea, -, hm, -, hcfg, -⟩ := mergeBranches_eq h
+  have hea' := hS.1 _ _ hea
+  subst hea'
+  have hmenv : sh.env m.cfg = (nameJoinValues n a.st.types b.st.types ds em st).1 := by
+    rw [hcfg]; exact hS.2.1 _ _ _ hea
+  have hemb := mergeEnvs_store_base hm
+  rw [hmenv, nameJoinValues_base, hemb, (hS.2.2 _ _).1]
+
+/-- A structured body gives a merge's store (`JoinStore`): a configuration waiting at a join has
+    its innermost environment, the merged configuration has the merged environment, and a
+    structured body drops no variable at a join. -/
+theorem structuredShape_joinStore (scfg : ExploreCfg) : JoinStore (structuredShape scfg) :=
+  ⟨fun _ _ h => structuredShape_env_joinEnv h, fun c _ e _ => structuredShape_env_setJoinEnv c e,
+    fun _ _ => ⟨rfl, fun _ _ h => h⟩⟩
+
+/-- A CFG body gives a merge's store (`JoinStore`): a configuration waiting at a join has its
+    environment, the merged configuration has the merged environment, and dropping the locals out
+    of scope at a join keeps the base store and the other variables' values
+    (`cfgShape_dropAtJoin_sub`). -/
+theorem cfgShape_joinStore (scfg : ExploreCfg) (g : Core.DetCFG) :
+    JoinStore (cfgShape scfg g) :=
+  ⟨fun _ _ h => cfgShape_env_joinEnv g h, fun _ _ e h => cfgShape_env_setJoinEnv g h e,
+    fun site e => cfgShape_dropAtJoin_sub g site e⟩
+
+/-- **A structured merge keeps the base store**: merging a then-branch with `StmtBase b` gives a
+    configuration with `StmtBase b`. -/
+theorem structuredShape_mergeBranches_base {b : RStore Expression} {j : Join} {n : Nat}
+    {a a' m : Entry (StmtConfig scfg) σ} {d u n' : Nat}
+    (h : mergeBranches (structuredShape scfg) j n a a' = some (m, d, u, n'))
+    (ha : StmtBase b a.cfg) : StmtBase b m.cfg := by
+  letI := symLang scfg
+  have hbase := mergeBranches_base (structuredShape_joinStore scfg) h
+  obtain ⟨ea, eb, em, st, ds, -, -, -, -, hcfg, -⟩ := mergeBranches_eq h
+  refine ⟨?_, hbase.trans ha.2⟩
+  rw [hcfg]
+  exact opened_replaceDeepest _ _ ha.1
+
+/-- **A CFG merge keeps the base store**: the configuration a merge gives reads the then-branch's
+    base store. -/
+theorem cfgShape_mergeBranches_base (g : Core.DetCFG) {j : Join} {n : Nat}
+    {a a' m : Entry (BlockConfig scfg) σ} {d u n' : Nat}
+    (h : mergeBranches (cfgShape scfg g) j n a a' = some (m, d, u, n')) :
+    letI := symLang scfg
+    ((cfgShape scfg g).env m.cfg).store.base = ((cfgShape scfg g).env a.cfg).store.base :=
+  mergeBranches_base (cfgShape_joinStore scfg g) h
+
+end MergeBase
+
+/-! ## A merge's counter -/
+
+/-- A merge's counter is at least the one it starts from, and the merged path state is at it. -/
+theorem mergeBranches_next {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C} {j : Join}
+    {next : Nat} {a b m : Entry C σ} {d u k : Nat}
+    (h : mergeBranches sh j next a b = some (m, d, u, k)) : next ≤ k ∧ m.st.next = k := by
+  obtain ⟨ea, eb, em, st, ds, -, -, -, -, -, hst, -, hk⟩ := mergeBranches_eq h
+  obtain ⟨new, hr, hle, -⟩ := nameJoinValues_spec next a.st.types b.st.types ds em st
+  refine ⟨hk ▸ hle, ?_⟩
+  rw [hst, hk, hr]
+
+/-- A fork with the shape merging needs has two outcomes. -/
+private theorem forkGuard_length {C : Type} {pc : List PCEntry} {outs : Outcomes C}
+    {g : Expression.Expr} (h : forkGuard? pc outs = some g) : outs.length = 2 := by
+  unfold forkGuard? at h
+  split at h
+  · rfl
+  · cases h
+
+/-- An obligation of a node of a result's tree is one of the result's obligations. -/
+theorem Result.mem_obligations_of_node {r : Result} {j : Nat} {n : Node} {o : Obl}
+    (hj : r.nodes[j]? = some n) (ho : o ∈ n.obls.toList) : o ∈ r.obligations :=
+  List.mem_flatMap.2 ⟨n, Array.mem_toList_iff.2 (Array.mem_of_getElem? hj), ho⟩
+
+/-- An obligation of a result is an obligation of one of its tree's nodes. -/
+theorem Result.mem_node_of_mem_obligations {r : Result} {o : Obl} (h : o ∈ r.obligations) :
+    ∃ (j : Nat) (n : Node), r.nodes[j]? = some n ∧ o ∈ n.obls.toList := by
+  obtain ⟨n, hn, ho⟩ := List.mem_flatMap.1 h
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hn
+  exact ⟨j, n, by rw [← Array.getElem?_toList]; exact hj, ho⟩
 
 /-! ## Updates to the tree's nodes -/
 
@@ -1704,6 +2479,308 @@ theorem wrapCFG_lookup {g : Core.DetCFG} (pre post : List Command)
   · dsimp only; split <;> rfl
   · dsimp only; rw [hmd]
   · dsimp only; split <;> simp_all
+
+/-- After marking node `i` `joined` at fork `f`, node `i` has status `joined` and `joinedAt`
+    `f`, and every other node is unchanged. -/
+private theorem getElem?_setJoined (nodes : Array Node) (i f k : Nat) :
+    (setJoined nodes i f)[k]? = if i = k then
+      nodes[k]?.map fun n => { n with status := .joined, joinedAt := some f } else nodes[k]? := by
+  unfold setJoined; rw [Array.getElem?_modify]
+
+/-- Marking a node `joined` keeps the array's size. -/
+private theorem size_setJoined (nodes : Array Node) (i f : Nat) :
+    (setJoined nodes i f).size = nodes.size := by
+  simp [setJoined]
+
+/-- Marking node `i` `joined` gives it status `joined` and keeps every other node's status. -/
+private theorem nodeStatus_setJoined (nodes : Array Node) (i f k : Nat) (hi : i < nodes.size) :
+    nodeStatus (setJoined nodes i f) k = if i = k then .joined else nodeStatus nodes k := by
+  unfold nodeStatus; rw [getElem?_setJoined]
+  split
+  · rename_i h; subst h; simp [Array.getElem?_eq_getElem hi]
+  · rfl
+
+/-- The merged continuation of node `k` of the tree, if `k` is in it. -/
+private def nodeCont (nodes : Array Node) (k : Nat) : Option Nat := nodes[k]?.bind (·.cont)
+
+/-- Setting a node's status keeps every node's merged continuation. -/
+private theorem nodeCont_setStatus (nodes : Array Node) (i k : Nat) (st : NodeStatus) :
+    nodeCont (setStatus nodes i st) k = nodeCont nodes k := by
+  unfold nodeCont setStatus
+  rw [Array.getElem?_modify]
+  split
+  · cases nodes[k]? <;> rfl
+  · rfl
+
+/-- Adding a node keeps the merged continuation of every node of the tree. -/
+private theorem nodeCont_push (nodes : Array Node) (nd : Node) {i : Nat} (hi : i < nodes.size) :
+    nodeCont (nodes.push nd) i = nodeCont nodes i := by
+  unfold nodeCont; rw [Array.getElem?_push_lt hi, Array.getElem?_eq_getElem hi]
+
+/-- Setting node `i`'s merged continuation keeps every other node's. -/
+private theorem nodeCont_setCont (nodes : Array Node) {i k : Nat} (c : Nat) (hik : i ≠ k) :
+    nodeCont (nodes.modify i fun n => { n with cont := some c }) k = nodeCont nodes k := by
+  unfold nodeCont; simp [Array.getElem?_modify, hik]
+
+/-- Marking a node `joined` keeps every node's merged continuation. -/
+private theorem nodeCont_setJoined (nodes : Array Node) (i f k : Nat) :
+    nodeCont (setJoined nodes i f) k = nodeCont nodes k := by
+  unfold nodeCont; rw [getElem?_setJoined]
+  split
+  · rename_i h; subst h; cases nodes[i]? <;> rfl
+  · rfl
+
+/-- Adding obligations to a node keeps every node's merged continuation. -/
+private theorem nodeCont_addObls (nodes : Array Node) (i k : Nat) (os : List Obl) :
+    nodeCont (addObls nodes i os) k = nodeCont nodes k := by
+  unfold nodeCont addObls
+  rw [Array.getElem?_modify]
+  split
+  · rename_i h; subst h; cases nodes[i]? <;> rfl
+  · rfl
+
+/-- The node added last has the status it was added with. -/
+private theorem nodeStatus_push_self (nodes : Array Node) (nd : Node) :
+    nodeStatus (nodes.push nd) nodes.size = nd.status := by
+  unfold nodeStatus; simp
+
+/-- Setting a node's merged continuation keeps every node's status. -/
+private theorem nodeStatus_setCont (nodes : Array Node) (i k c : Nat) :
+    nodeStatus (nodes.modify i fun n => { n with cont := some c }) k = nodeStatus nodes k := by
+  unfold nodeStatus
+  rw [Array.getElem?_modify]
+  split
+  · rename_i h; subst h; cases nodes[i]? <;> rfl
+  · rfl
+
+/-- Marking a node of the tree `joined` at a fork gives it that status and fork. -/
+private theorem setJoined_at (nodes : Array Node) (i f : Nat) (hi : i < nodes.size) :
+    ∃ n, (setJoined nodes i f)[i]? = some n ∧ n.status = .joined ∧ n.joinedAt = some f := by
+  rw [getElem?_setJoined, Array.getElem?_eq_getElem hi]; simp
+
+/-- Marking node `i` `joined` keeps every other node. -/
+private theorem getElem?_setJoined_ne (nodes : Array Node) {i k : Nat} (f : Nat) (hik : i ≠ k) :
+    (setJoined nodes i f)[k]? = nodes[k]? := by
+  rw [getElem?_setJoined]; simp [hik]
+
+/-- Adding `os` to node `k` appends `os`, reversed, to `k`'s obligations and keeps every other
+    node. -/
+private theorem getElem?_addObls (nodes : Array Node) (k c : Nat) (os : List Obl) :
+    (addObls nodes k os)[c]? =
+      if k = c then nodes[c]?.map fun n => { n with obls := n.obls ++ os.reverse.toArray }
+      else nodes[c]? := by
+  unfold addObls; rw [Array.getElem?_modify]
+
+/-! ## One induction over placing paths
+
+`placeF` and `joinBranchesF` place a path that just stepped, and let a fork's waiting paths
+continue, merged or not. `LoopKeeps` lists what each of their cases must keep for a property
+`Pl s e t` of placing `e` from `s` with result `t`, and a property `Jn s t` of letting a fork's
+paths continue from `s` with result `t`; `placeF_keeps` and `joinBranchesF_keeps` give them for
+every fuel. -/
+
+/-- The state `joinBranchesF` reaches from `s` when it merges the paths `a` and `b` waiting at
+    fork `f` (with join `jp`) into `m`, with `u` values left unnamed and the counter `n'` after
+    the merge: fork `f`'s waiting paths are taken out, the tree gains a node for `m`, the
+    branches' nodes are `joined` at `jp`'s node, which continues at the new node, and `m` counts
+    once inside every enclosing fork's branches. -/
+private def joinedState {C σ : Type} (s : DState C σ) (f : Nat) (jp : Join) (a b m : Entry C σ)
+    (u n' : Nat) : DState C σ :=
+  { s with waiting := s.waiting.set! f [],
+           waitingCount := s.waitingCount - (s.waiting[f]?.getD []).length,
+           inBranches := m.joins.foldl (fun l j => l.modify j.fork (· - 1))
+             (s.inBranches.set! f 0),
+           nodes := (setJoined (setJoined (s.nodes.push
+               { parent := none, cond := none, startPc := m.st.pc, startDefs := m.st.defs })
+               a.node jp.node) b.node jp.node).modify jp.node
+               fun n => { n with cont := some s.nodes.size },
+           merges := s.merges + 1, joinValuesUnnamed := s.joinValuesUnnamed + u, next := n' }
+
+/-- The path `joinBranchesF` places after merging `a` and `b` (with join `jp`) into `m` from
+    `s`: `m` at the tree's new node, with the client's merge of the branches' client states and
+    the regions of both branches. -/
+private def joinedEntry {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ) (s : DState C σ)
+    (jp : Join) (a b m : Entry C σ) : Entry C σ :=
+  { m with node := s.nodes.size,
+           client := R.cl.merge { guard := jp.guard,
+                                  defs := m.st.defs.takeWhile (·.idx ≥ s.next) }
+             a.client b.client,
+           regions := a.regions ++ b.regions.filter fun r => !a.regions.any (·.id == r.id) }
+
+/-- What each case of placing paths keeps, for a property `Pl s e t` of placing `e` from `s`
+    with result `t` and a property `Jn s t` of letting a fork's paths continue from `s` with
+    result `t`:
+    * `push`: adding `e` to the worklist, neither at nor past its innermost join, gives `Pl`;
+    * `pushNoJoins`: adding `e` with no open joins to the worklist gives `Pl`;
+    * `wait`: `e` arriving at its innermost join `j` waits at `j`'s fork, and `Jn` from there
+      gives `Pl`;
+    * `pass`: `e` leaving the branch of its innermost join `j` another way counts `j`'s fork
+      down; `Jn` from there and `Pl` of placing `e` with the rest of its joins from the result
+      give `Pl`;
+    * `stay`: a fork whose paths do not all wait at its join gives `Jn` from a state to itself;
+    * `release`: taking fork `f`'s waiting paths out (with any count of refused merges) and
+      placing each with its innermost join dropped gives `Jn`, given `Pl` of every placement;
+    * `merge`: if the policy ever merges, merging the two paths waiting at fork `f`, `a` on the
+      then-branch and `b` on the else-branch, and placing the merged path gives `Jn`, given `Pl`
+      of every placement. -/
+private structure LoopKeeps {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ)
+    (Pl : DState C σ → Entry C σ → DState C σ → Prop) (Jn : DState C σ → DState C σ → Prop) :
+    Prop where
+  push : ∀ s e, (∀ j ∈ e.joins.head?, R.sh.merging.atJoin j.site e.cfg = false ∧
+    R.sh.merging.passedJoin j.site e.cfg = false) → Pl s e { s with work := e :: s.work }
+  pushNoJoins : ∀ s e, Pl s e { s with work := { e with joins := [] } :: s.work }
+  wait : ∀ s e j js t, e.joins = j :: js → R.sh.merging.atJoin j.site e.cfg = true →
+    Jn { s with waiting := s.waiting.modify j.fork (· ++ [e]),
+                waitingCount := s.waitingCount + 1 } t → Pl s e t
+  pass : ∀ s e j js n u, e.joins = j :: js → R.sh.merging.atJoin j.site e.cfg = false →
+    R.sh.merging.passedJoin j.site e.cfg = true →
+    Jn { s with inBranches := s.inBranches.modify j.fork (· - 1) }
+      (joinBranchesF R (n + 1) { s with inBranches := s.inBranches.modify j.fork (· - 1) }
+        j.fork) →
+    Pl (joinBranchesF R (n + 1) { s with inBranches := s.inBranches.modify j.fork (· - 1) }
+        j.fork) { e with joins := js } u → Pl s e u
+  stay : ∀ s, Jn s s
+  release : ∀ s f n r, (s.waiting[f]?.getD []).length = s.inBranches[f]?.getD 0 →
+    (∀ t e, Pl t e (placeF R n t e)) →
+    Jn s ((s.waiting[f]?.getD []).foldl
+      (fun t p => placeF R n t { p with joins := p.joins.drop 1 })
+      { s with waiting := s.waiting.set! f [],
+               waitingCount := s.waitingCount - (s.waiting[f]?.getD []).length,
+               inBranches := s.inBranches.set! f 0, mergesRefused := r })
+  merge : ∀ s f n jp (a b m : Entry C σ) d u n',
+    (s.waiting[f]?.getD []).length = s.inBranches[f]?.getD 0 →
+    (s.waiting[f]?.getD [] = [a, b] ∨ s.waiting[f]?.getD [] = [b, a]) →
+    (a.joins.head? = some jp ∨ b.joins.head? = some jp) →
+    (∃ ja jb, a.joins.head? = some ja ∧ b.joins.head? = some jb ∧ ja.side = true ∧
+      jb.side = false) → MergePolicy.Merges R.pol →
+    mergeBranches R.sh jp s.next a b = some (m, d, u, n') →
+    (∀ t e, Pl t e (placeF R n t e)) →
+    Jn s (placeF R n (joinedState s f jp a b m u n') (joinedEntry R s jp a b m))
+
+/-- With no fuel, placing a path adds it to the worklist with no open joins. -/
+private theorem placeF_zero {scfg : ExploreCfg} {C σ : Type} (R : Run scfg C σ)
+    (s : DState C σ) (e : Entry C σ) :
+    placeF R 0 s e = { s with work := { e with joins := [] } :: s.work } := by
+  unfold placeF; split
+  · rename_i hj; rw [← hj]
+  · rfl
+  · rename_i h; cases h
+
+/-- Letting fork `f`'s paths continue gives `Jn`, given the hooks and `Pl` of every placement
+    with fuel `n` below the given one. -/
+private theorem joinBranchesF_keeps_of {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
+    {Pl : DState C σ → Entry C σ → DState C σ → Prop} {Jn : DState C σ → DState C σ → Prop}
+    (h : LoopKeeps R Pl Jn) (n : Nat) (hP : ∀ t e, Pl t e (placeF R (n - 1) t e))
+    (s : DState C σ) (f : Nat) : Jn s (joinBranchesF R n s f) := by
+  rw [joinBranchesF]
+  dsimp only
+  split
+  · exact h.stay s
+  · rename_i hc
+    have hlen : (s.waiting[f]?.getD []).length = s.inBranches[f]?.getD 0 := by
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hc
+      exact hc.2
+    match n with
+    | 0 =>
+      have hfun : (fun (t : DState C σ) (p : Entry C σ) =>
+          ({ t with work := { p with joins := [] } :: t.work } : DState C σ)) =
+          fun t p => placeF R 0 t { p with joins := p.joins.drop 1 } := by
+        funext t p; rw [placeF_zero]
+      dsimp only
+      rw [hfun]
+      exact h.release s f 0 s.mergesRefused hlen hP
+    | n + 1 =>
+      dsimp only
+      split
+      · split
+        · rename_i p q hpq _ _ jp jq hjp hjq
+          have hsd : jp.side ≠ jq.side → ∃ ja jb,
+              (if jp.side = true then (p, q) else (q, p)).1.joins.head? = some ja ∧
+              (if jp.side = true then (p, q) else (q, p)).2.joins.head? = some jb ∧
+              ja.side = true ∧ jb.side = false := by
+            intro hne
+            split
+            · rename_i hs
+              exact ⟨jp, jq, hjp, hjq, hs, by cases hq : jq.side <;> simp_all⟩
+            · rename_i hs
+              exact ⟨jq, jp, hjq, hjp, by cases hq : jq.side <;> simp_all, by simpa using hs⟩
+          have hab2 : s.waiting[f]?.getD [] =
+              [(if jp.side = true then (p, q) else (q, p)).1,
+                (if jp.side = true then (p, q) else (q, p)).2] ∨
+            s.waiting[f]?.getD [] =
+              [(if jp.side = true then (p, q) else (q, p)).2,
+                (if jp.side = true then (p, q) else (q, p)).1] := by
+            rw [hpq]; split <;> simp
+          have hjp' : (if jp.side = true then (p, q) else (q, p)).1.joins.head? = some jp ∨
+              (if jp.side = true then (p, q) else (q, p)).2.joins.head? = some jp := by
+            split <;> simp [hjp]
+          generalize (if jp.side = true then (p, q) else (q, p)) = ab at hab2 hjp' hsd ⊢
+          obtain ⟨a, b⟩ := ab
+          dsimp only at hab2 hjp' hsd ⊢
+          split
+          · exact h.release s f n s.mergesRefused hlen hP
+          rename_i hsides
+          have hsd' := hsd (fun he => hsides (by simp [he]))
+          split
+          · exact h.release s f n s.mergesRefused hlen hP
+          rename_i hpolv
+          have hpol : MergePolicy.Merges R.pol :=
+            ⟨_, by simpa only [Bool.not_eq_true', Bool.not_eq_false] using hpolv⟩
+          simp only [Thunk.get]
+          split
+          · exact h.release s f n (s.mergesRefused + 1) hlen hP
+          · rename_i m d u n' hmb
+            exact h.merge s f n jp a b m d u n' hlen hab2 hjp' hsd' hpol hmb hP
+        · exact h.release s f n s.mergesRefused hlen hP
+      · exact h.release s f n s.mergesRefused hlen hP
+
+/-- Placing a path with fuel `n` gives `Pl`, and letting a fork's paths continue with fuel `n`
+    gives `Jn`, given the hooks. -/
+private theorem loopKeeps_all {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
+    {Pl : DState C σ → Entry C σ → DState C σ → Prop} {Jn : DState C σ → DState C σ → Prop}
+    (h : LoopKeeps R Pl Jn) :
+    ∀ n, (∀ s e, Pl s e (placeF R n s e)) ∧ ∀ s f, Jn s (joinBranchesF R n s f) := by
+  intro n
+  induction n with
+  | zero =>
+    have hP : ∀ s e, Pl s e (placeF R 0 s e) := fun s e => placeF_zero R s e ▸ h.pushNoJoins s e
+    exact ⟨hP, joinBranchesF_keeps_of h 0 hP⟩
+  | succ n ih =>
+    have hJ := joinBranchesF_keeps_of h (n + 1) ih.1
+    refine ⟨fun s e => ?_, hJ⟩
+    unfold placeF
+    split
+    · rename_i hj
+      exact h.push s e (by simp [hj])
+    · omega
+    · rename_i j js m hj hn
+      obtain rfl : n = m := by omega
+      split
+      · rename_i hat
+        exact h.wait s e j js _ hj hat (hJ _ j.fork)
+      · rename_i hat
+        split
+        · rename_i hpass
+          exact h.pass s e j js n _ hj (by simpa using hat) hpass (hJ _ j.fork) (ih.1 _ _)
+        · rename_i hpass
+          refine h.push s e fun j' hj' => ?_
+          rw [hj, Option.mem_def, List.head?_cons, Option.some.injEq] at hj'
+          subst hj'
+          exact ⟨by simpa using hat, by simpa using hpass⟩
+
+/-- Placing a path gives `Pl`, for every fuel, given the hooks. -/
+private theorem placeF_keeps {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
+    {Pl : DState C σ → Entry C σ → DState C σ → Prop} {Jn : DState C σ → DState C σ → Prop}
+    (h : LoopKeeps R Pl Jn) (n : Nat) (s : DState C σ) (e : Entry C σ) :
+    Pl s e (placeF R n s e) :=
+  (loopKeeps_all h n).1 s e
+
+/-- Letting a fork's paths continue gives `Jn`, for every fuel, given the hooks. -/
+private theorem joinBranchesF_keeps {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
+    {Pl : DState C σ → Entry C σ → DState C σ → Prop} {Jn : DState C σ → DState C σ → Prop}
+    (h : LoopKeeps R Pl Jn) (n : Nat) (s : DState C σ) (f : Nat) :
+    Jn s (joinBranchesF R n s f) :=
+  (loopKeeps_all h n).2 s f
 
 end -- public section
 

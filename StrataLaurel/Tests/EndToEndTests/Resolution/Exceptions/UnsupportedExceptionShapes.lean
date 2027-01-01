@@ -47,6 +47,7 @@ procedure g() returns (s: int) throws (e: MyError) opaque {
   s := 1 + f()
 //         ^^^ not-yet-implemented: a call to a procedure that `throws` is not yet supported in this expression position
 };
+// current cortex-verify: fails Laurel resolution failed: [a call to a procedure that `throws` is not yet supported in this expression position; bind it to a variable first (e.g. `var t := f(); … t …`)]
 #end
 
 -- (2) A `catch` handler that re-declares its binding name (`c`) is rejected.
@@ -66,6 +67,7 @@ procedure catchShadowsBinding()
     check c == 5
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [re-declaring the `catch` binding 'c' inside its handler is not allowed: it shadows the exception binding, which is almost always a mistake; rename the inner variable]
 #end
 
 -- (3) A user type named `Result` in a program that uses exceptions is rejected at
@@ -87,6 +89,7 @@ procedure usesExceptions() returns (r: int) throws (e: MyError) opaque {
   var e: MyError := new MyError;
   throw e
 };
+// current cortex-verify: fails Laurel resolution failed: [a program that uses exceptions may not declare a type named 'Result': exception lowering injects a datatype of that name to carry a throwing procedure's outcome, and the two would collide. Rename this type.]
 #end
 
 -- A user type named `Result` is fine in a program that does *not* use exceptions:
@@ -133,6 +136,7 @@ procedure propagatesUnrelated(pick: bool)
     check true
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [an exception escaping this `try` is not yet supported here: the `try`'s exception type 'B' is unrelated to 'A', the type it must propagate into, so the lowering has no legal copy between the two (this can happen when only a generic composite extends both). Catch it inside the `try`, or relate the two types.]
 #end
 
 -- The same unrelated pair is fine when nothing escapes the `try`: the catch-all
@@ -157,6 +161,7 @@ procedure handlesUnrelated(pick: bool)
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 
@@ -179,6 +184,7 @@ procedure twoOut()
   a := 1;
   b := 2
 };
+// current cortex-verify: missing L3 not-yet-implemented: a procedure that declares `throws` may return at most one value, because exception lowering packs its two possible outcomes into a single result
 #end
 
 -- (5) A `throwsOn` guard that reads the heap is rejected. A guard is a pre-state
@@ -208,6 +214,7 @@ procedure guardHeldNoThrow(c: Counter)
 {
   c#value := 0
 };
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` guard that reads the heap is not yet supported: a guard is evaluated in the pre-state by definition, but the lowering reads it in the post-state, so a guard naming a field (`x#f`) or calling a heap-reading procedure would silently mean "held on exit". Restrict the guard to parameters.]
 #end
 
 -- The other direction of the same reading: this body throws on exactly the
@@ -235,6 +242,7 @@ procedure flipThenThrow(c: Counter)
     throw ex
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` guard that reads the heap is not yet supported: a guard is evaluated in the pre-state by definition, but the lowering reads it in the post-state, so a guard naming a field (`x#f`) or calling a heap-reading procedure would silently mean "held on exit". Restrict the guard to parameters.]
 #end
 
 -- A guard over parameters alone is accepted: an input binding holds the same
@@ -264,4 +272,5 @@ procedure guardOverParameter(c: Counter, seen: int)
     throw ex
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'guardOverParameter']
 #end

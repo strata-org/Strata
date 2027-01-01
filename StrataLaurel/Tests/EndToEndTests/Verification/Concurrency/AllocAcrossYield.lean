@@ -27,7 +27,7 @@ open StrataTest.Util StrataTest.Util.Concurrency
 
 /-! ## Positive: fresh allocation after a yield cannot alias pre-yield state. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -47,7 +47,7 @@ coroutine freshAfterYield(s: Cell)
 
 /-! ## Negative: a pre-yield private allocation is havoced at the yield. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

@@ -59,6 +59,7 @@ procedure runAll() entry
 {
   useGet()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 2. Return a computed expression. -/
@@ -90,6 +91,7 @@ procedure runAll() entry
 {
   useIncd()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 3. Return an expression that uses a (non-self) parameter. -/
@@ -121,6 +123,7 @@ procedure runAll() entry
 {
   useAddTo()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 4. Conditional / early returns: a valued `return` in each branch of an
@@ -197,6 +200,7 @@ procedure runAll() entry
 {
   useSetAndGet()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 6. Boolean return type. -/
@@ -228,6 +232,7 @@ procedure runAll() entry
 {
   useIsPos()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 7. Two composites sharing a method name, both with value-returning
@@ -273,6 +278,7 @@ procedure runAll() entry
 {
   useBoth()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 8. Value-returning method invoked through a field-selected receiver:
@@ -335,6 +341,7 @@ procedure runAll() entry
 {
   useDoubleV()
 };
+// current cortex-interpret: fails 'runAll': an assertion could not be evaluated (diagnostics: [])
 #end
 
 /-! ## 10. Negative: valued return in an instance method with NO output
@@ -353,6 +360,7 @@ composite C {
 //  ^^^^^^^^ error: void procedure cannot return a value
   };
 }
+// current cortex-verify: fails Laurel resolution failed: [void procedure cannot return a value]
 #end
 
 /-! ## 11. Negative: valued return in an instance method with MULTIPLE output
@@ -371,4 +379,5 @@ composite D {
 //  ^^^^^^^^  error: procedure declares 2 outputs, so 'return' takes 2 values, not 1
   };
 }
+// current cortex-verify: fails Laurel resolution failed: [procedure declares 2 outputs, so 'return' takes 2 values, not 1]
 #end

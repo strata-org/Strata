@@ -86,8 +86,10 @@ theorem runInterpReplay_complete {F : Expression.Factory}
 
 /-- `EvalM`'s `emit` succeeds on `ev` at `opts`: a `cover` always; an `assert` or `check` whose
     captured condition evaluates to `true` (`.halt`) or to a Boolean literal (`.collect`), up to
-    metadata (`InterpLang.boolLit?`); an `assume` always (`.ignore`) or when its condition
-    evaluates to `true` up to metadata (`.enforce`). -/
+    metadata (`InterpLang.boolLit?`); an `assume` when its condition evaluates to `true` up to
+    metadata (`.enforce`), and under `.ignore` always at `AssertPolicy.halt` and otherwise when
+    its condition evaluates to `true` up to metadata, since under `.collect` an `assume` of the
+    condition of the check the run just failed is enforced (`EvalState.assumesFailedCheck`). -/
 @[expose] def EvalEmitOk (opts : EvalOpts) : IEvent Expression → Prop
   | .assert arg | .check arg =>
     match opts.assertPolicy with
@@ -101,7 +103,10 @@ theorem runInterpReplay_complete {F : Expression.Factory}
           (InterpLang.boolLit? (P := Expression)) = some false
   | .assume arg =>
     match opts.assumePolicy with
-    | .ignore => True
+    | .ignore =>
+      opts.assertPolicy = .halt ∨
+        (evalBounded opts.fuel arg.factory arg.store arg.expr).bind
+          (InterpLang.boolLit? (P := Expression)) = some true
     | .enforce =>
       (evalBounded opts.fuel arg.factory arg.store arg.expr).bind
         (InterpLang.boolLit? (P := Expression)) = some true
@@ -130,9 +135,20 @@ theorem evalEmitOk_assert_collect (opts : EvalOpts) (harg : opts.assertPolicy = 
           ∨ (evalBounded opts.fuel arg.factory arg.store arg.expr).bind
             (InterpLang.boolLit? (P := Expression)) = some false) := by simp! [*]
 
-/-- Under `AssumePolicy.ignore`, an emitted `assume` is unconstrained. -/
+/-- Under `AssumePolicy.ignore` and `AssertPolicy.halt`, an emitted `assume` is unconstrained. -/
 theorem evalEmitOk_assume_ignore (opts : EvalOpts) (hass : opts.assumePolicy = .ignore)
-    (arg : REventArg Expression (Lambda.Factory CoreLParams)) : EvalEmitOk opts (.assume arg) := by simp! [*]
+    (harg : opts.assertPolicy = .halt)
+    (arg : REventArg Expression (Lambda.Factory CoreLParams)) : EvalEmitOk opts (.assume arg) := by
+  simp! [*]
+
+/-- Under `AssumePolicy.ignore` and `AssertPolicy.collect`, an emitted `assume` must evaluate to
+    `true` up to metadata, since it may assume the condition of a failed check. -/
+theorem evalEmitOk_assume_ignore_collect (opts : EvalOpts) (hass : opts.assumePolicy = .ignore)
+    (harg : opts.assertPolicy = .collect)
+    (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
+    EvalEmitOk opts (.assume arg)
+      ↔ (evalBounded opts.fuel arg.factory arg.store arg.expr).bind
+          (InterpLang.boolLit? (P := Expression)) = some true := by simp! [*]
 
 /-- Under `AssumePolicy.enforce`, an emitted `assume` must evaluate to `true` up to metadata. -/
 theorem evalEmitOk_assume_enforce (opts : EvalOpts) (hass : opts.assumePolicy = .enforce)
@@ -152,20 +168,39 @@ private theorem evalRun_emit_ok_of_evalEmitOk (opts : EvalOpts) (ev : IEvent Exp
     (h : EvalEmitOk opts ev) (st : EvalState) :
     ∃ st', evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev) opts st
              = (.ok ⟨⟩, st') := by
-  simp only [InterpEffects.emit, evalRun_read_bind]
+  cases ev <;> simp only [InterpEffects.emit, evalRun_read_bind, evalRun_get_bind] <;>
   (repeat' split) <;> simp only [EvalEmitOk, *] at h <;> (try split at h) <;>
     simp_all only [Option.bind_some, Option.some.injEq, Bool.false_eq_true, or_true, evalRun_modify,
         Prod.mk.injEq, true_and, exists_eq', Bool.true_eq_false, or_false, reduceCtorEq, or_self,
         Option.bind_none]
+  all_goals simp_all
 
-/-- `EvalEmitOk` is necessary: a successful `emit` witnesses it. -/
+/-- The state of a run that has just failed the `check` of the event argument `arg`. -/
+private def failedCheckState (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
+    EvalState :=
+  { traceRev := [.check arg], assertFailures := [(arg.label, arg.expr, arg.metadata)] }
+
+/-- `EvalEmitOk` is necessary: an `emit` that succeeds at every state witnesses it. At an
+    `assume`, the state is the one that has just failed the check of its condition
+    (`failedCheckState`), and at any other event the state is any. -/
 private theorem evalEmitOk_of_evalRun_emit_ok (opts : EvalOpts) (ev : IEvent Expression)
-    (st st' : EvalState) (u : Unit)
-    (h : evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev) opts st
-          = (.ok u, st')) :
+    (h : ∀ st : EvalState, ∃ st', evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev)
+          opts st = (.ok ⟨⟩, st')) :
     EvalEmitOk opts ev := by
-  simp only [InterpEffects.emit, evalRun_read_bind] at h
-  (repeat' split at h) <;> cases h <;> grind [EvalEmitOk]
+  cases ev with
+  | assume arg =>
+    obtain ⟨st', h⟩ := h (failedCheckState arg)
+    simp only [InterpEffects.emit, evalRun_read_bind, evalRun_get_bind] at h
+    have hf : (failedCheckState arg).assumesFailedCheck arg = true := by
+      simp [failedCheckState, EvalState.assumesFailedCheck]
+    rcases hp : opts.assumePolicy <;> rcases ha : opts.assertPolicy <;>
+      simp only [hp, ha, BEq.rfl, hf, Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        EvalEmitOk, reduceCtorEq, false_or] at h ⊢ <;>
+      (repeat' split at h) <;> cases h <;> grind
+  | _ =>
+    obtain ⟨st', h⟩ := h {}
+    simp only [InterpEffects.emit, evalRun_read_bind] at h
+    (repeat' split at h) <;> cases h <;> grind [EvalEmitOk]
 
 /-- `EvalEmitOk` characterizes `emit`-success, at every state. -/
 theorem evalEmitOk_iff (opts : EvalOpts) (ev : IEvent Expression) :
@@ -173,9 +208,7 @@ theorem evalEmitOk_iff (opts : EvalOpts) (ev : IEvent Expression) :
       ↔ ∀ st : EvalState,
           ∃ st', evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev) opts st
                    = (.ok ⟨⟩, st') :=
-  ⟨evalRun_emit_ok_of_evalEmitOk _ _, fun h =>
-    let ⟨_, e⟩ := h {}
-    evalEmitOk_of_evalRun_emit_ok _ _ _ _ _ e⟩
+  ⟨evalRun_emit_ok_of_evalEmitOk _ _, evalEmitOk_of_evalRun_emit_ok _ _⟩
 
 /-! ### The generic `emit` hypotheses at `EvalM` -/
 
@@ -325,8 +358,8 @@ theorem runInterpEval_complete_on {F : Expression.Factory} (opts : (obsEval).Cfg
     (fun _ _ _ _ _ _ _ => trivial) hd ht hag hrun hdone hq st (fun _ => trivial)
   exact ⟨f0, c, s, hc, h, htr⟩
 
-/-- **`EvalM` completeness under engine agreement at the legacy options.** At
-    `EvalOpts.legacy n`, if every reference step from a configuration a reference run from `start`
+/-- **`EvalM` completeness under engine agreement at the default options.** At
+    `EvalOpts.ofFuel n`, if every reference step from a configuration a reference run from `start`
     reaches is an engine-realizable step under the empty choice record (`EngineAgreesFrom`), every
     reference run from `start`, ending at a configuration the driver stops at and such that every
     assert and check of every list of well-formed runtime events (`Calls.EvGood`) standing for its
@@ -334,6 +367,37 @@ theorem runInterpEval_complete_on {F : Expression.Factory} (opts : (obsEval).Cfg
     `runInterp baseStepCmd` from every interpreter configuration `istart` denoting `start` to one
     denoting `final` at every sufficiently large fuel, with runtime events denoting exactly the
     run's events prepended to the trace. -/
+theorem runInterpEval_complete_ofFuel {F : Expression.Factory} (n : Nat)
+    (start final : Config Expression (Cmd Expression)) (evs : List (Event Expression))
+    (istart : IConfig Expression (Cmd Expression)) (hstart : istart.Denotes F start)
+    (hag : EngineAgreesFrom (P := Expression) (ChoiceRecord.bot Expression)
+      (@EvalCmdE Expression _ _) (EvalCmdEngE Expression (ChoiceRecord.bot Expression)) start)
+    (st : (obsEval).St)
+    (hrun : StepStmtStarE Expression (@EvalCmdE Expression _ _)
+              start evs final)
+    (hdone : Imperative.Config.Done final)
+    (hasserts : ∀ revs : List (IEvent Expression), (∀ ev ∈ revs, Calls.EvGood F ev) →
+      revs.map (REvent.abs F) = evs → ∀ arg, (REvent.assert arg ∈ revs ∨ REvent.check arg ∈ revs) →
+      evalBounded n arg.factory arg.store arg.expr = some (HasBool.tt (P := Expression))) :
+    ∃ (f0 : Nat) (final' : IConfig Expression (Cmd Expression)) (st' : (obsEval).St),
+      final'.Denotes F final ∧
+      (∀ fuel, f0 ≤ fuel →
+        (obsEval).run
+          (runInterp (baseStepCmd (P := Expression) (m := EvalM)) fuel istart)
+          (EvalOpts.ofFuel n) st = (.ok final', st'))
+      ∧ (obsEval).TraceExt F st st' evs := by
+  refine runInterpEval_complete_on _ start final evs istart hstart hag st hrun hdone
+    fun revs hg hm ev hev => ?_
+  cases ev with
+  | assert arg =>
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inl hev), HasBool.tt, Core.true]
+  | check arg =>
+    simp [EvalEmitOk, hasserts revs hg hm arg (.inr hev), HasBool.tt, Core.true]
+  | assume => exact .inl rfl
+  | cover => exact trivial
+
+/-- **`EvalM` completeness under engine agreement at the legacy options:**
+    `runInterpEval_complete_ofFuel`, stated at `EvalOpts.legacy n` (which is `EvalOpts.ofFuel n`). -/
 theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
     (start final : Config Expression (Cmd Expression)) (evs : List (Event Expression))
     (istart : IConfig Expression (Cmd Expression)) (hstart : istart.Denotes F start)
@@ -352,16 +416,8 @@ theorem runInterpEval_complete_legacy {F : Expression.Factory} (n : Nat)
         (obsEval).run
           (runInterp (baseStepCmd (P := Expression) (m := EvalM)) fuel istart)
           (EvalOpts.legacy n) st = (.ok final', st'))
-      ∧ (obsEval).TraceExt F st st' evs := by
-  refine runInterpEval_complete_on _ start final evs istart hstart hag st hrun hdone
-    fun revs hg hm ev hev => ?_
-  cases ev with
-  | assert arg =>
-    simp [EvalEmitOk, hasserts revs hg hm arg (.inl hev), HasBool.tt, Core.true]
-  | check arg =>
-    simp [EvalEmitOk, hasserts revs hg hm arg (.inr hev), HasBool.tt, Core.true]
-  | assume => exact trivial
-  | cover => exact trivial
+      ∧ (obsEval).TraceExt F st st' evs :=
+  runInterpEval_complete_ofFuel n start final evs istart hstart hag st hrun hdone hasserts
 
 /-! ## Discharging the engine-check obligation at Core
 
@@ -423,7 +479,7 @@ theorem engineChecksAgreeAt_of_coreTypesAgree
 /-! ### Replay of a one-`assert` program -/
 
 /-- The one-`assert` program is reproduced by a `ReplayM` run at every sufficiently large fuel,
-    recording exactly the asserted event. -/
+    recording exactly the check event followed by the assumption of the same condition. -/
 theorem runInterpReplay_complete_assert (cfg : (Imperative.obsReplay (P := Expression)).Cfg)
     (hcfg : cfg.interruptOn = fun _ => none)
     (ρ : IEnv Expression) (label : String) (e : Expression.Expr)
@@ -435,11 +491,12 @@ theorem runInterpReplay_complete_assert (cfg : (Imperative.obsReplay (P := Expre
             (.stmt (.cmd (.assert label e md)) ρ))
           cfg st = (.ok (.terminal ρ), st'))
       ∧ (Imperative.obsReplay (P := Expression)).trace st'
-          = REvent.assert ⟨ρ.factory, ρ.store.get, label, e, md⟩
+          = REvent.assume ⟨ρ.factory, ρ.store.get, label, e, md⟩
+            :: REvent.check ⟨ρ.factory, ρ.store.get, label, e, md⟩
             :: (Imperative.obsReplay (P := Expression)).trace st := by
   obtain ⟨_, _⟩ := cfg
   subst hcfg
-  refine ⟨1, { st with traceRev := _ :: st.traceRev }, fun fuel hf => ?_, rfl⟩
+  refine ⟨1, { st with traceRev := _ :: _ :: st.traceRev }, fun fuel hf => ?_, rfl⟩
   obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le' hf
   simp only [obsReplay, runInterp, runInterp.go, InterpMeter.tick_unmetered, stepInterp,
         baseStepCmd, stepBaseCmdStore,

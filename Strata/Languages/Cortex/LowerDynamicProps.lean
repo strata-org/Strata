@@ -644,22 +644,9 @@ structure SigStable (Γ : UnorderedProgram) : Prop where
 theorem sigStable_refl (Γ : UnorderedProgram) : SigStable b b Γ :=
   ⟨fun _ _ _ _ _ => mangleStableAt_refl b Γ _, fun _ _ _ _ => tyStable_refl b Γ _⟩
 
-/-- The intercalation of a nonempty list of names. -/
-private theorem intercalate_cons_eq (x : String) (xs : List String) :
-    String.intercalate "$" (x :: xs) = x ++ String.join (xs.map ("$" ++ ·)) := by
-  induction xs generalizing x with
-  | nil => simp [String.intercalate_singleton]
-  | cons y ys ih => rw [String.intercalate_cons_cons, ih]; simp [String.append_assoc]
-
-mutual
-/-- `mangledName` is `mangle`. -/
-theorem mangledName_eq_mangle : ∀ t : LMonoTy, mangledName t = mangle t
-  | .ftvar _ | .bitvec _ => rfl
-  | .tcons n [] => by simp [mangledName, mangle]
-  | .tcons n (x :: xs) => by
-    rw [mangledName, mangle.eq_2 _ _ (List.cons_ne_nil _ _), mangleList, intercalate_cons_eq,
-      mangledName_eq_mangle x, mangledNames_eq xs]
-    simp [String.append_assoc]
+/-- `mangledName` is `mangle` (`Sem.mangle_eq_mangledName`). -/
+theorem mangledName_eq_mangle (t : LMonoTy) : mangledName t = mangle t :=
+  (Sem.mangle_eq_mangledName t).symm
 
 /-- `mangledNames` puts a `$` before each name `mangle` gives. -/
 theorem mangledNames_eq :
@@ -668,7 +655,6 @@ theorem mangledNames_eq :
   | t :: ts => by
     rw [mangledNames, mangleList, mangledName_eq_mangle t, mangledNames_eq ts]
     simp [String.append_assoc]
-end
 
 /-- The constrained base of a name that no constrained type has is none. -/
 theorem constrainedBase_none {cs : List ConstrainedDecl} {n : String}

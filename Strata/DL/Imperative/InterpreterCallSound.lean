@@ -101,25 +101,30 @@ variable {P : PureExpr} [HasBoolOps P] [HasFvar P] [HasFvars P]
 
 /-- **Soundness of call-aware replay**: if the replay at call-depth limit `maxCallDepth` classifies
     the counterexample `genuine`, some run of the reference relation `StepStmtExtStarE π` from its
-    configuration records an event failing the target assertion (`assertFailureHalt`). -/
+    configuration records the images of runtime events one of which fails the target assertion
+    (`assertFailureHalt`), followed by the events `post` that the step of the last of them emits
+    after it (an assertion's assumption, when the replay stops on its check). -/
 @[expose] def ReplaySound (π : String → Option (Procedure P (CmdExt P) Hdr))
     (target : AssertId P) (fuel : Nat) (F : P.Factory) (cex : CexA P (CmdExt P))
     (maxCallDepth : Nat := defaultMaxCallDepth) : Prop :=
   genuine π target fuel cex maxCallDepth →
-    ∃ (revs : List (IEvent P)) (final : Config P (CmdExt P)),
-      StepStmtExtStarE π (cex.cfg.abs F) (revs.map (REvent.abs F)) final ∧
+    ∃ (revs : List (IEvent P)) (post : Trace P) (final : Config P (CmdExt P)),
+      StepStmtExtStarE π (cex.cfg.abs F) (revs.map (REvent.abs F) ++ post) final ∧
+      AfterLast (revs.map (REvent.abs F)) post ∧
       ∃ ev ∈ revs, assertFailureHalt target fuel ev = true
 
 /-- **Feasibility-aware soundness**: if the replay classifies the counterexample
     `genuineEnforced` (genuine, with every assumption on the path enforced), some reference run
-    from its configuration records an event failing the target assertion, and every `.assume`
-    event it records evaluates to `tt` (`PathFeasible`). -/
+    from its configuration records the images of runtime events one of which fails the target
+    assertion, every `.assume` event of which evaluates to `tt` (`PathFeasible`), followed by the
+    events `post` that the step of the last of them emits after it. -/
 @[expose] def ReplaySoundFeasible (π : String → Option (Procedure P (CmdExt P) Hdr))
     (target : AssertId P) (fuel : Nat) (F : P.Factory) (cex : CexA P (CmdExt P))
     (maxCallDepth : Nat := defaultMaxCallDepth) : Prop :=
   genuineEnforced π target fuel cex maxCallDepth →
-    ∃ (revs : List (IEvent P)) (final : Config P (CmdExt P)),
-      StepStmtExtStarE π (cex.cfg.abs F) (revs.map (REvent.abs F)) final ∧
+    ∃ (revs : List (IEvent P)) (post : Trace P) (final : Config P (CmdExt P)),
+      StepStmtExtStarE π (cex.cfg.abs F) (revs.map (REvent.abs F) ++ post) final ∧
+      AfterLast (revs.map (REvent.abs F)) post ∧
       (∃ ev ∈ revs, assertFailureHalt target fuel ev = true) ∧
       PathFeasible fuel revs
 
@@ -808,6 +813,14 @@ inductive InterruptedSound (π : String → Option (Procedure P (CmdExt P) Hdr))
   | clean {start : Config P (CmdExt P)} {evs : Trace P} {mid : Config P (CmdExt P)} :
       StepStmtStarE P (EvalCmdExtE π) start evs mid →
       InterruptedSound π start evs
+  /-- A run that stops inside a step, on its check `.check a`, before the assumption of the same
+      condition that the step emits after it: an assertion's step emits its check and then its
+      assumption, and a run may stop on the check. -/
+  | inStep {start : Config P (CmdExt P)} {outerEvs : Trace P} {C C' : Config P (CmdExt P)}
+      {pre : Trace P} {a : EventArg P} :
+      StepStmtStarE P (EvalCmdExtE π) start outerEvs C →
+      StepStmtE P (EvalCmdExtE π) C (pre ++ [.check a, .assume a]) C' →
+      InterruptedSound π start (outerEvs ++ pre ++ [.check a])
   | inCall {start : Config P (CmdExt P)} {outerEvs : Trace P} {C : Config P (CmdExt P)}
       {env : Env P} {pn : String} {tyArgs : Option (List P.Ty)}
       {args : List (CallArg P)} {md : MetaData P}
@@ -953,7 +966,7 @@ private theorem interruptedSound_stepThen
   cases hrest <;> (try simp only [← List.append_assoc]) <;>
     open InterruptedSound in
     solve_by_elim (maxDepth := 12) [inCall, inCallCfg, inCallCfgCmd, inCallExit, postThrow,
-      preThrow, inAbstractCall]
+      preThrow, inAbstractCall, inStep, ReflTransTrace.step]
 
 omit [DecidableEq P.Expr] [CallLangWF P] [InterpLang P] in
 /-- **`InterruptedSound` is closed under the `.seq _ rest` evaluation context**: a certified trace
@@ -965,7 +978,7 @@ private theorem interruptedSound_seq
     InterruptedSound π (.seq inner rest) evs := by
   cases h <;> open InterruptedSound in
     solve_by_elim (maxDepth := 12) [inCall, inCallCfg, inCallCfgCmd, inCallExit, postThrow,
-      preThrow, inAbstractCall, clean, seq_inner_starE]
+      preThrow, inAbstractCall, clean, inStep, seq_inner_starE, StepStmtE.step_seq_inner]
 
 omit [DecidableEq P.Expr] [CallLangWF P] [InterpLang P] in
 /-- **`InterruptedSound` is closed under the `.block l σ _` evaluation context**: a certified
@@ -978,7 +991,7 @@ private theorem interruptedSound_block
     InterruptedSound π (.block label σp inner) evs := by
   cases h <;> open InterruptedSound in
     solve_by_elim (maxDepth := 12) [inCall, inCallCfg, inCallCfgCmd, inCallExit, postThrow,
-      preThrow, inAbstractCall, clean, block_inner_starE]
+      preThrow, inAbstractCall, clean, inStep, block_inner_starE, StepStmtE.step_block_body]
 
 /-- If every procedure of `π` is well-formed (`ProcsOk π`), the Boolean literals denote the Boolean
     values (`InterpLangBool`), the bounded evaluator is sound up to denotation at `F`
@@ -1193,16 +1206,25 @@ private theorem obs_stepCmd_base_err (obs : InterpObs P m)
   rcases base with ⟨_, _, _ | _, _⟩ | ⟨_, _ | _, _⟩ | _ | _ | _ | _
   rotate_left 4
   iterate 4
-    simp only [stepCmd_cmd, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_eq_forM,
-      List.forM_cons, List.forM_nil, obs.run_bind, obs.run_pure] at h
-    generalize hE : obs.run (InterpEffects.emit (P := P) _) cfgr st = q at h
+    simp only [stepCmd_cmd, stepBaseCmdStore, obs.run_bind, obs.run_pure] at h
+    generalize hF : obs.run ((Cmd.rEmittedEvents (P := P) _ _ _).forM _) cfgr st = q at h
     rcases q with ⟨_ | _, s⟩ <;> simp only [Prod.mk.injEq, reduceCtorEq, false_and] at h
     obtain ⟨-, rfl⟩ := h
-    have hs : (obs.run _ cfgr st).2 = s := congrArg Prod.snd hE
-    subst hs
-    refine ⟨[?_], ?_, ?_⟩
-    all_goals try (rw [hemitStep]; rfl)
-    exact .clean (StepStmtStarE.single (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor))))
+    obtain ⟨pref, hp, htr⟩ := obs_forM_emit_err obs hemitStep cfgr _ st _ _ hF
+    refine ⟨pref, ?_, htr⟩
+    simp only [Cmd.rEmittedEvents] at hp
+    rcases List.prefix_cons_iff.mp hp with rfl | ⟨l, rfl, hl⟩
+    · exact .clean (.refl _)
+    first
+    | (rw [List.prefix_nil.mp hl]
+       exact .clean
+         (StepStmtStarE.single (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor)))))
+    | (rcases List.prefix_cons_iff.mp hl with rfl | ⟨l', rfl, hl'⟩
+       · exact .inStep (outerEvs := []) (pre := []) (.refl _)
+           (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor)))
+       · rw [List.prefix_nil.mp hl']
+         exact .clean
+           (StepStmtStarE.single (StepStmtE.step_cmd (EvalCmdExtE.cmd_sem (by constructor)))))
   all_goals
     simp only [stepCmd_cmd, stepBaseCmdStore, InterpMeter.evalE_unmetered] at h
     (repeat' first | split at h | simp only [obs.run_bind, obs.run_pure, obs.run_throw] at h)
@@ -1766,7 +1788,7 @@ private theorem call_cmd_errArm [InterpLangBool P] (obs : InterpObs P m)
   have ih := ih d
   have A := fun k => call_cmd_arm obs π hprocs hEval (F := F) k d
   rw [stepCmd, stepCmdWith] at h
-  simp only [CmdExt.view, dispatchCall, callBody, Calls.evalListE_unmetered] at h
+  simp only [CmdExt.view, dispatchCall, callBody, core_protocol, Calls.evalListE_unmetered] at h
   repeat' first
     | rw [obs_run_throw_bind] at h
     | split at h
@@ -1837,7 +1859,7 @@ theorem call_replaySound_of_ok [InterpLangBool P]
   obtain ⟨ev, hmem, hhalt⟩ := (genuine_iff ..).1 hg
   obtain ⟨revs, hs, -, htr⟩ := call_replayRun_sound π hprocs _ F hEval _ _ ⟨hd, ht, rfl⟩ final _ _ _
     d (Prod.ext hf rfl) hfac hinv
-  exact ⟨revs, _, hs, ev, List.mem_reverse.1 (htr ▸ hmem), hhalt⟩
+  exact ⟨revs, [], _, by simpa using hs, .inl rfl, ev, List.mem_reverse.1 (htr ▸ hmem), hhalt⟩
 
 /-- An erroring `choose` in `ReplayM` leaves `traceRev` unchanged. -/
 private theorem replayRun_choose_err {P : PureExpr} [HasBool P] [DecidableEq P.Expr] [InterpLang P]
@@ -2218,6 +2240,11 @@ private theorem interruptedSound_avoid
     (hall : start.allCmds (cmdAvoidsTarget target)) :
     ∀ e ∈ evs, targetReachedE target e = false := by
   induction h with
+  | inStep R hs =>
+    have hall' := stepStarE_avoid π target hπ
+      (ReflTransTrace.trans _ R (StepStmtStarE.single hs)) hall
+    intro e he
+    exact hall' e (by simp only [List.mem_append, List.mem_cons] at he ⊢; grind)
   | inCallCfg R _ hp hb _ hc =>
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
     grind [stepStarE_avoid, preconditionEvents_avoid,
@@ -2245,36 +2272,52 @@ omit [CallLangWF P] [InterpLang P] in
     target assertion occurs in no procedure of `π` (`TargetNotInProcs π target`), an event of an
     `InterruptedSound` certificate that reaches the target lies in a flat reference run from `start`
     whose events are a prefix of the certificate's: every event a callee contributes is target-free,
-    so the event is in the certificate's flat outer prefix. -/
+    so the event is in the certificate's flat outer prefix. The run may go on with the events
+    `post` the step it stopped inside emits after its prefix. -/
 theorem interruptedSound_flatPrefix_of_targetReached
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (target : AssertId P) (hπ : TargetNotInProcs π target)
     {start : Config P (CmdExt P)} {evs : Trace P}
     (h : InterruptedSound π start evs)
     {ev : Event P} (hmem : ev ∈ evs) (hreach : targetReachedE target ev = true) :
-    ∃ evs' final, StepStmtStarE P (EvalCmdExtE π)
-        start evs' final ∧ ev ∈ evs' ∧ evs' <+: evs := by
+    ∃ evs' post final, StepStmtStarE P (EvalCmdExtE π)
+        start (evs' ++ post) final ∧ AfterLast evs' post ∧ ev ∈ evs' ∧ evs' <+: evs := by
+  suffices (∃ evs' final, StepStmtStarE P (EvalCmdExtE π) start evs' final ∧ ev ∈ evs' ∧
+      evs' <+: evs) ∨
+      ∃ evs' post final, StepStmtStarE P (EvalCmdExtE π) start (evs' ++ post) final ∧
+        AfterLast evs' post ∧ ev ∈ evs' ∧ evs' <+: evs by
+    rcases this with ⟨evs', final, R, hm, hp⟩ | h
+    · exact ⟨evs', [], final, by simpa using R, .inl rfl, hm, hp⟩
+    · exact h
   have hI := fun s e (h : InterruptedSound π s e) => interruptedSound_avoid π target hπ h
   cases h with
+  | @inStep _ _ _ _ _ a R hs =>
+    exact .inr ⟨_, [.assume a], _, by
+      simpa using ReflTransTrace.trans _ R (StepStmtStarE.single hs),
+      .inr ⟨a, by simp, rfl⟩, hmem, List.prefix_refl _⟩
   | inCallCfg R _ hp hb _ hc =>
+    refine .inl ?_
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
     grind [stepStarE_avoid, preconditionEvents_avoid,
       postconditionEvents_avoid, TargetNotInProcs]
   | inCallCfgCmd R _ hp hb _ hc hcert =>
+    refine .inl ?_
     obtain ⟨hC, hr⟩ := stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)
     simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
     have hD := hI _ _ hcert (by simpa [Config.allCmds, Stmt.allCmds] using hr.2.1)
     grind [stepStarE_avoid, preconditionEvents_avoid,
       postconditionEvents_avoid, TargetNotInProcs]
   | inCallExit R _ hp _ _ hB =>
+    refine .inl ?_
     have hC := bigStepE_avoid π target hπ hp hB
     grind [stepStarE_avoid, preconditionEvents_avoid,
       postconditionEvents_avoid, TargetNotInProcs]
   | postThrow R _ hp _ _ hB _ =>
+    refine .inl ?_
     have hC := bigStepE_avoid π target hπ hp hB
     grind [stepStarE_avoid, preconditionEvents_avoid,
       postconditionEvents_avoid, TargetNotInProcs]
-  | _ => grind [stepStarE_avoid, preconditionEvents_avoid,
+  | _ => refine .inl ?_; grind [stepStarE_avoid, preconditionEvents_avoid,
       postconditionEvents_avoid, assumeEvents_avoid, TargetNotInProcs,
       Config.allCmds, Stmt.allCmds, List.IsPrefix.subset]
 
@@ -2292,7 +2335,9 @@ private theorem interruptedSound_flat_of_targetReached
     {ev : Event P} (hmem : ev ∈ evs) (hreach : targetReachedE target ev = true) :
     ∃ evs' final, StepStmtStarE P (EvalCmdExtE π)
         start evs' final ∧ ev ∈ evs' := by
-  grind [interruptedSound_flatPrefix_of_targetReached _ _ hπ]
+  obtain ⟨evs', post, final, R, -, hm, -⟩ :=
+    interruptedSound_flatPrefix_of_targetReached π target hπ h hmem hreach
+  exact ⟨_, final, R, List.mem_append_left _ hm⟩
 
 omit [DecidableEq P.Expr] [DecidableEq P.Ident] [HasFvar P] [HasFvars P] [CallLangWF P]
   [InterpLang P] [HasOldIdent P] in
@@ -2330,40 +2375,57 @@ theorem cfgInterrupted_flat_of_targetReached
   | @inCmd cfgEvs _ g t cmd cs tr ρ R hcert =>
     rcases List.mem_append.1 hmem with hm | hm
     · exact ⟨_, _, R, hm⟩
-    · obtain ⟨evs1, fin, R1, hm1, -⟩ :=
+    · obtain ⟨evs1', post, fin, R1, -, hm1', -⟩ :=
         interruptedSound_flatPrefix_of_targetReached π target hπ hcert hm hreach
+      have hm1 := List.mem_append_left post hm1'
       obtain ⟨σ', he⟩ := stepStmtStarE_cmd_of_mem R1 hm1
       rw [R.preserves_factory] at he
-      have hs : StepCFGE P (EvalCmdExtE π) (.inBlock g t (cmd :: cs) tr ρ) evs1
+      have hs : StepCFGE P (EvalCmdExtE π) (.inBlock g t (cmd :: cs) tr ρ) (evs1' ++ post)
           (.inBlock g t cs tr { ρ with store := σ' }) := StepCFGGeneric.step_cmd he
-      exact ⟨cfgEvs ++ evs1, _, ReflTransTrace.trans _ R
+      exact ⟨cfgEvs ++ (evs1' ++ post), _, ReflTransTrace.trans _ R
         (by simpa using ReflTransTrace.step _ _ _ _ _ hs (.refl _)),
         List.mem_append_right _ hm1⟩
 
 omit [CallLangWF P] [InterpLang P] in
-/-- Under `TargetNotInProcs`, the events of an `InterruptedSound` certificate are the events of a
-    flat reference run from its start followed by events none of which reaches the target. -/
+/-- Under `TargetNotInProcs`, the events of an `InterruptedSound` certificate are a prefix of the
+    events of a flat reference run from its start, followed by events none of which reaches the
+    target. -/
 private theorem interruptedSound_split
     (π : String → Option (Procedure P (CmdExt P) Hdr))
     (target : AssertId P) (hπ : TargetNotInProcs π target)
     {start : Config P (CmdExt P)} {evs : Trace P}
     (h : InterruptedSound π start evs) :
-    ∃ evs' rest final, StepStmtStarE P (EvalCmdExtE π) start evs' final ∧ evs = evs' ++ rest ∧
-      ∀ e ∈ rest, targetReachedE target e = false := by
+    ∃ evs' post rest final, StepStmtStarE P (EvalCmdExtE π) start (evs' ++ post) final ∧
+      AfterLast evs' post ∧ evs = evs' ++ rest ∧ ∀ e ∈ rest, targetReachedE target e = false := by
+  suffices (∃ evs' rest final, StepStmtStarE P (EvalCmdExtE π) start evs' final ∧
+      evs = evs' ++ rest ∧ ∀ e ∈ rest, targetReachedE target e = false) ∨
+      ∃ evs' post rest final, StepStmtStarE P (EvalCmdExtE π) start (evs' ++ post) final ∧
+        AfterLast evs' post ∧ evs = evs' ++ rest ∧
+        ∀ e ∈ rest, targetReachedE target e = false by
+    rcases this with ⟨evs', rest, final, R, he, hr⟩ | h
+    · exact ⟨evs', [], rest, final, by simpa using R, .inl rfl, he, hr⟩
+    · exact h
   have hI := fun s e (h : InterruptedSound π s e) => interruptedSound_avoid π target hπ h
   cases h with
-  | clean R => exact ⟨_, [], _, R, (List.append_nil _).symm, nofun⟩
+  | clean R => exact .inl ⟨_, [], _, R, (List.append_nil _).symm, nofun⟩
+  | @inStep _ _ _ _ _ a R hs =>
+    exact .inr ⟨_, [.assume a], [], _, by
+      simpa using ReflTransTrace.trans _ R (StepStmtStarE.single hs), .inr ⟨a, by simp, rfl⟩,
+      (List.append_nil _).symm, nofun⟩
   | inCall R _ hp hb _ hc =>
+    refine .inl ?_
     have hC := hI _ _ hc (by simpa [Config.allCmds, Stmt.allCmds] using (hπ _ _ _ hp).2.2.1 _ _ hb)
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
       TargetNotInProcs]
   | inCallCfg R _ hp hb _ hc =>
+    refine .inl ?_
     have hC := (stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)).1
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
       TargetNotInProcs]
   | inCallCfgCmd R _ hp hb _ hc hcert =>
+    refine .inl ?_
     obtain ⟨hC, hr⟩ := stepCFGStarE_avoid π target hπ hc ((hπ _ _ _ hp).2.2.2 _ _ hb)
     simp only [CFGConfig.allCmds, List.all_cons, Bool.and_eq_true] at hr
     have hD := hI _ _ hcert (by simpa [Config.allCmds, Stmt.allCmds] using hr.2.1)
@@ -2371,14 +2433,17 @@ private theorem interruptedSound_split
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
       TargetNotInProcs]
   | inCallExit R _ hp _ _ hB =>
+    refine .inl ?_
     have hC := bigStepE_avoid π target hπ hp hB
     refine ⟨_, _, _, R, by simp only [List.append_assoc]; rfl, ?_⟩
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
       TargetNotInProcs]
   | preThrow R _ hp _ hpre =>
+    refine .inl ?_
     refine ⟨_, _, _, R, rfl, fun e he => ?_⟩
     exact preconditionEvents_avoid _ _ _ _ _ (hπ _ _ _ hp).1 e (hpre.subset he)
   | postThrow R _ hp _ _ hB hpost =>
+    refine .inl ?_
     have hC := bigStepE_avoid π target hπ hp hB
     have hQ := fun e he =>
       postconditionEvents_avoid _ _ _ _ _ (hπ _ _ _ hp).2.1 e (hpost.subset he)
@@ -2386,6 +2451,7 @@ private theorem interruptedSound_split
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
       TargetNotInProcs]
   | inAbstractCall R _ hp _ _ _ hpost =>
+    refine .inl ?_
     have hQ := fun e he => assumeEvents_avoid target _ _ _ e (hpost.subset he)
     refine ⟨_, _, _, R, List.append_assoc .., ?_⟩
     grind [preconditionEvents_avoid, postconditionEvents_avoid,
@@ -2415,14 +2481,14 @@ private theorem interruptedSound_flatRuntime
     {start : Config P (CmdExt P)} {revs : List (IEvent P)}
     (h : InterruptedSound π start (revs.map (REvent.abs F)))
     {ev : IEvent P} (hmem : ev ∈ revs) (hreach : targetReached target ev = true) :
-    ∃ pre final, StepStmtStarE P (EvalCmdExtE π) start (pre.map (REvent.abs F)) final ∧
-      ev ∈ pre ∧ pre <+: revs := by
-  obtain ⟨evs', rest, final, R, heq, hrest⟩ := interruptedSound_split π target hπ h
+    ∃ pre post final, StepStmtStarE P (EvalCmdExtE π) start (pre.map (REvent.abs F) ++ post)
+      final ∧ AfterLast (pre.map (REvent.abs F)) post ∧ ev ∈ pre ∧ pre <+: revs := by
+  obtain ⟨evs', post, rest, final, R, hafter, heq, hrest⟩ := interruptedSound_split π target hπ h
   have hpre : evs' = (revs.take evs'.length).map (REvent.abs F) := by
     rw [List.map_take, heq, List.take_left]
   have hsuf : rest = (revs.drop evs'.length).map (REvent.abs F) := by
     rw [List.map_drop, heq, List.drop_left]
-  refine ⟨_, final, hpre ▸ R, ?_, List.take_prefix _ _⟩
+  refine ⟨_, post, final, hpre ▸ R, hpre ▸ hafter, ?_, List.take_prefix _ _⟩
   rw [← List.take_append_drop evs'.length revs, List.mem_append] at hmem
   refine hmem.resolve_right fun hd => ?_
   have hr := hrest _ (hsuf ▸ List.mem_map_of_mem hd)
@@ -2450,9 +2516,9 @@ theorem call_replaySound [InterpLangBool P]
   intro hg
   obtain ⟨revs, hcert, ev, hmem, hhalt⟩ :=
     call_replaySound_general π _ _ _ hprocs F hEval hfac hd ht hinv d hg
-  obtain ⟨pre, final, R, hev, -⟩ := interruptedSound_flatRuntime π target htgt hcert hmem
+  obtain ⟨pre, post, final, R, ha, hev, -⟩ := interruptedSound_flatRuntime π target htgt hcert hmem
     (targetReached_of_assertFailureHalt _ _ _ hhalt)
-  exact ⟨pre, final, R, ev, hev, hhalt⟩
+  exact ⟨pre, post, final, R, ha, ev, hev, hhalt⟩
 
 /-- **Feasibility-aware replay soundness** (`ReplaySoundFeasible`): under the hypotheses of replay
     soundness (every procedure of `π` well-formed, `ProcsOk π`; Boolean literals denoting the
@@ -2476,9 +2542,9 @@ theorem call_replaySound_feasible [InterpLangBool P]
   obtain ⟨_, hmem, hhalt⟩ := (runReplay_genuine_iff ..).1 hg
   obtain ⟨revs, hcert, htr⟩ := call_replayRun_interruptedSound π hprocs _ F hEval _ _ ⟨hd, ht, rfl⟩
     _ _ _ _ _ rfl hfac hinv
-  obtain ⟨pre, final, R, hev, hpre⟩ := interruptedSound_flatRuntime π target htgt hcert
+  obtain ⟨pre, post, final, R, ha, hev, hpre⟩ := interruptedSound_flatRuntime π target htgt hcert
     (List.mem_reverse.1 (htr ▸ hmem)) (targetReached_of_assertFailureHalt _ _ _ hhalt)
-  exact ⟨pre, final, R, ⟨_, hev, hhalt⟩,
+  exact ⟨pre, post, final, R, ha, ⟨_, hev, hhalt⟩,
     pathFeasible_of_subset (fun _ hx => htr ▸ List.mem_reverse.2 (hpre.subset hx))
       (pathFeasible_of_runReplay_genuine_call _ _ _ _ _ _ hg)⟩
 

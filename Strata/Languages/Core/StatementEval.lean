@@ -11,8 +11,9 @@ import Strata.Languages.Core.StatementType
 import Strata.Languages.Core.CallWF
 public import Strata.Languages.Core.CmdEval
 public import Strata.Languages.Core.Statistics
-public import Strata.DL.Imperative.StmtEval
 public import Strata.Languages.Core.StatementSemantics
+public import Strata.Languages.Core.InterpreterEval
+public import Strata.Languages.Core.CallEvalM
 import all Strata.DL.Imperative.Stmt
 import all Strata.DL.Imperative.CmdEval
 public import Strata.DL.Imperative.CmdEval
@@ -428,26 +429,50 @@ private def createUnreachableAssertObligations
       (Imperative.ProofObligation.mk label propType pathConditions (Lambda.LExpr.true evalLoc) md))
 
 /--
+The record a finished split leaves on each path that came out of it, so that
+`mergeCondPairs` can pair the paths of the two sides.
+-/
+structure SplitTag where
+  /-- Identifies the split: both sides of a split carry the same `splitId`. -/
+  splitId : Nat
+  /-- The branch condition of the split. -/
+  cond : Expression.Expr
+  /-- Which branch the path took (`true` = then, `false` = else). -/
+  side : Bool
+  /-- The number of path-condition scopes the env holds once the split's own scope is pushed,
+      i.e. the position of that scope in the stack. -/
+  depth : Nat
+
+/--
 An environment with an optional exit label.
 -/
 structure EnvWithNext where
   env  : Env
   /-- `none` = no exit active; `some none` = exit nearest block; `some (some l)` = exit block `l` -/
   exitLabel : Option (Option String) := .none
-  /-- Stack of unmerged split conditions. Each entry is
-      `(splitId, cond, side)` where `splitId` uniquely identifies the
-      split origin (both paths from the same split get the same
-      `splitId`), `cond` is the branch condition expression, and
-      `side` distinguishes the branches (`true` = then, `false` = else
-      for ITE splits). Last element is the most recent (innermost)
-      unmerged split.
+  /-- Tags of the splits still unmerged on this path, in the order the splits finished. Entries
+      are only pushed in `processIteBranches` when `pathCap` is active.
 
-      Key invariant: both sides of a split always share the same
-      `splitId` and `cond`; only `side` differs. Entries are only
-      pushed in `processIteBranches` when `pathCap` is active.
-      `mergeCondPairs` relies on this to correctly pair and merge
-      paths. -/
-  splitConds : Array (Nat × Expression.Expr × Bool) := #[]
+      Key invariant: both sides of a split always share the same `splitId`, `cond` and
+      `depth`; only `side` differs. A split pushes its path-condition scope when it starts and
+      its tag when it finishes, and `Env.popScope` pops no path-condition scope, so the scope
+      of an unmerged split stays on the stack. The tags of one path have distinct depths, and
+      none exceeds the number of scopes. The tag whose `depth` equals the number of scopes names
+      the newest scope. That is the scope `Env.merge` merges, so `mergeCondPairs` pairs paths
+      only on that tag (`EnvWithNext.scopedTag?`), and the merge removes it. For nested splits
+      the last tag is not that one: after an inner split finishes inside an outer one, the
+      path's tags are `[inner, outer]` while the newest scope is the inner one's. -/
+  splitConds : Array SplitTag := #[]
+
+/-- The tag of `e` that names the newest path-condition scope of `e.env`, the scope
+    `Env.merge` merges: the one whose `depth` equals the number of scopes. Tags have distinct
+    depths, so there is at most one. -/
+private def EnvWithNext.scopedTag? (e : EnvWithNext) : Option SplitTag :=
+  e.splitConds.find? (fun t => t.depth == e.env.pathConditions.scopes.length)
+
+/-- The tags of `e` once the split that `EnvWithNext.scopedTag?` names has been merged. -/
+private def EnvWithNext.withoutScopedTag (e : EnvWithNext) : Array SplitTag :=
+  e.splitConds.filter (fun t => t.depth != e.env.pathConditions.scopes.length)
 
 /--
 Collect proof obligations for an unreachable (dead) branch.
@@ -509,8 +534,8 @@ private def collectDeadAfterExit (ss : Statements)
 private def noStats : Statistics := {}
 
 /--
-Extract the first element from `pool` whose most recent `splitConds`
-entry has the given `splitId`. Returns `(matched_element, remaining_pool)`
+Extract the first element from `pool` whose tag naming its newest path-condition scope
+(`EnvWithNext.scopedTag?`) has the given `splitId`. Returns `(matched_element, remaining_pool)`
 or `none`.
 -/
 private def extractMatchingSplitId (splitId : Nat)
@@ -519,9 +544,9 @@ private def extractMatchingSplitId (splitId : Nat)
   match pool with
   | [] => none
   | e :: rest =>
-    match e.splitConds.back? with
-    | some (sid, _, _) =>
-      if sid == splitId then some (e, acc.reverse ++ rest)
+    match e.scopedTag? with
+    | some t =>
+      if t.splitId == splitId then some (e, acc.reverse ++ rest)
       else extractMatchingSplitId splitId rest (e :: acc)
     | none => extractMatchingSplitId splitId rest (e :: acc)
 
@@ -534,7 +559,7 @@ private theorem extractMatchingSplitId_length (splitId : Nat)
   | cons e_t ts' ih =>
     simp only [extractMatchingSplitId] at h
     split at h
-    · next sid _ _ =>
+    · next t _ =>
       split at h
       · simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨_, rfl⟩ := h
         simp [List.length_reverse, List.length_append]; omega
@@ -549,8 +574,10 @@ private structure CondPairsResult where
 /--
 Find pairs of paths from opposite sides of the same split. Iterates
 over `ts` (true-branch paths), searching `remaining_f` for a
-false-branch path with a matching most-recent `splitId`. Matched pairs
-are merged via `Env.merge` and collected in `paired`.
+false-branch path with a matching `splitId`. Both paths are matched on the tag that
+names their newest path-condition scope (`EnvWithNext.scopedTag?`), because `Env.merge` merges
+that scope and no other. Matched pairs are merged via `Env.merge`, lose that tag
+(`EnvWithNext.withoutScopedTag`), and are collected in `paired`.
 
 Invariant: every input path appears in exactly one output list.
 Called only from `mergeCondPairs` on continuing paths (all have
@@ -562,14 +589,14 @@ private def findCondPairs
   match ts with
   | [] => ⟨paired.reverse, unmatched_t.reverse, remaining_f⟩
   | e_t :: rest_ts =>
-    match e_t.splitConds.back? with
-    | some (splitId, split_cond, _) =>
-      match extractMatchingSplitId splitId remaining_f [] with
+    match e_t.scopedTag? with
+    | some t =>
+      match extractMatchingSplitId t.splitId remaining_f [] with
       | some (e_f, remaining_f') =>
         let merged : EnvWithNext := {
-          env := Env.merge split_cond e_t.env e_f.env,
+          env := Env.merge t.cond e_t.env e_f.env,
           exitLabel := .none,
-          splitConds := e_t.splitConds.pop }
+          splitConds := e_t.withoutScopedTag }
         findCondPairs rest_ts unmatched_t remaining_f' (merged :: paired)
       | none =>
         findCondPairs rest_ts (e_t :: unmatched_t) remaining_f paired
@@ -593,15 +620,15 @@ private theorem findCondPairs_length
   | cons e_t rest ih =>
     unfold findCondPairs
     split
-    · next splitId split_cond _ _ =>
+    · next t _ =>
       split
       · next e_f remaining_f' heq =>
-        have hlen := extractMatchingSplitId_length splitId remaining_f [] e_f remaining_f' heq
+        have hlen := extractMatchingSplitId_length t.splitId remaining_f [] e_f remaining_f' heq
         simp only [List.length_nil, Nat.add_zero] at hlen
         have ih := ih unmatched_t remaining_f' ({
-          env := Env.merge split_cond e_t.env e_f.env,
+          env := Env.merge t.cond e_t.env e_f.env,
           exitLabel := .none,
-          splitConds := e_t.splitConds.pop } :: paired)
+          splitConds := e_t.withoutScopedTag } :: paired)
         simp only [List.length_cons] at ih ⊢
         omega
       · have ih := ih (e_t :: unmatched_t) remaining_f paired
@@ -611,25 +638,24 @@ private theorem findCondPairs_length
 
 
 /--
-Merge paths by matching splitId pairs from `splitConds`.
-Each round finds at least one pair (when `paired` is non-empty),
-strictly reducing the path count. Terminates by `ewns.length`.
-Stops when the path count is at or below `target`.
+Merge paths by matching splitId pairs from `splitConds`, on the tag of each path that names
+its newest path-condition scope (`EnvWithNext.scopedTag?`). A merge removes that tag and pops
+that scope, so the tag of the split enclosing it names the newest scope next, and a later
+round can pair its paths. Each round that finds a pair strictly reduces the path count;
+terminates by `ewns.length`. Stops when the path count is at or below `target`, or when no
+pair is left (no path has such a tag, or the two sides of a split are not both present), in
+which case the remaining paths stay unmerged.
 -/
 private def mergeCondPairs (ewns : List EnvWithNext)
     (target : Nat) : List EnvWithNext :=
   if ewns.length <= target then ewns
   else
   let p := (fun e : EnvWithNext =>
-    match e.splitConds.back? with
-    | some (_, _, b) => b
+    match e.scopedTag? with
+    | some t => t.side
     | none => true)
   let parts := ewns.partition p
   let r := findCondPairs parts.1 [] parts.2 []
-  -- processIteBranches always tags both sides of a split with the same
-  -- splitId, so findCondPairs always finds at least one pair when paths
-  -- from opposite sides exist. This guard prevents an infinite loop if
-  -- that invariant were ever violated.
   if h_nonempty : r.paired.isEmpty then
     ewns
   else
@@ -818,6 +844,7 @@ def processIteBranches (steps : Nat) (Ewn : EnvWithNext)
   let splitId := shared.nextSplitId
   let shared := { shared with nextSplitId := shared.nextSplitId + 1 }
   let Ewn := { Ewn with env := Ewn.env.pushEmptyScope }
+  let depth := Ewn.env.pathConditions.scopes.length + 1
   let label_true := toString (f!"<label_ite_cond_true: {cond.eraseTypes}>")
   let label_false := toString (f!"<label_ite_cond_false: !({cond.eraseTypes})>")
   let path_conds_true := Ewn.env.pathConditions.push [.assumption label_true cond' #[]]
@@ -858,7 +885,7 @@ def processIteBranches (steps : Nat) (Ewn : EnvWithNext)
     | .some _ =>
       let tagSplit (ewns : List EnvWithNext) (side : Bool) : List EnvWithNext :=
         ewns.map (fun ewn =>
-          { ewn with splitConds := ewn.splitConds.push (splitId, cond', side) })
+          { ewn with splitConds := ewn.splitConds.push ⟨splitId, cond', side, depth⟩ })
       let Ewns_tagged := tagSplit Ewns_t true ++ tagSplit Ewns_f false
       (popAll Ewns_tagged,
        branchStats.increment s!"{Evaluator.Stats.processIteBranches_diverged}",
@@ -905,148 +932,70 @@ def evalOne (E : Env) (ss : Statements) : Env :=
 
 ---------------------------------------------------------------------
 
-mutual
+/-- The `EvalError` that `Command.runCall` reports for an `EvalM` halt `h`. -/
+def evalHaltError : EvalHalt → EvalError Expression
+  | .assertFailed a => .AssertFail a.label HasBool.ff a.metadata
+  | .stuck .replayFuelExhausted | .stuck .callDepthExceeded => .OutOfFuel
+  | .stuck (.assumptionFalseUnderReplay l) => .Misc f!"assume ({l}) condition is false"
+  | .stuck (.unsupportedCalleeNotFound p) => .Misc f!"procedure '{p}' not found"
+  | h => .Misc h.describe
+
+/-- The options `Command.runCall` runs a call from `E` with in call mode `mode`. -/
+def Command.callOpts (mode : Imperative.CallMode) (E : Env) : EvalOpts :=
+  { fuel := E.exprEnv.config.fuel
+    callMode := mode
+    assertPolicy := if E.collectAllAssertFailures then .collect else .halt
+    assumePolicy := if E.ignoreAssumes then .ignore else .enforce
+    choicePolicy := if E.pickDefaults then .pickDefault else .halt }
+
+/-- `Command.runCall` from the `Program.EvalPrep` `P` of `Command.callOpts mode E` and of `E`
+    (`Program.callEvalIn`), so that a caller that runs several calls from `E` builds it once. -/
+def Command.runCallIn (P : Program.EvalPrep) (lhs : List Expression.Ident)
+    (procName : String) (args : List Expression.Expr) (fuel : Nat) (E : Env) : Env :=
+  match fuel, Program.Procedure.find? E.program ⟨procName, ()⟩ with
+  | 0, _ => { E with error := some .OutOfFuel }
+  | _, none => CmdEval.updateError E (.Misc s!"procedure '{procName}' not found")
+  | _ + 1, some proc =>
+    let ins := proc.header.inputs.keys
+    let outs := proc.header.outputs.keys
+    if args.length != ins.length then
+      CmdEval.updateError E (.Misc s!"procedure '{procName}': expected {ins.length} arguments, got {args.length}")
+    else if lhs.length != outs.length then
+      CmdEval.updateError E (.Misc s!"procedure '{procName}': expected {outs.length} output arguments, got {lhs.length}")
+    else
+    let (tgts, exprEnv) := Env.genVars (lhs.map (·.name)) E.exprEnv
+    let E := { E with exprEnv }
+    let r := Program.callEvalIn P E procName tgts args fuel
+    let E := { E with assertFailures := r.failures.reverse ++ E.assertFailures }
+    match r.halt with
+    | some h =>
+      -- A run that a failed `assert` ended reports that failure.
+      let e := match r.failedAssertEnd? with
+        | some (l, md) => .AssertFail l HasBool.ff md
+        | none => evalHaltError h
+      { E with error := some e }
+    | none => (lhs.zip r.outputs).foldl (fun E (x, (_, v)) =>
+        v.elim E (E.insertInContext (x, none))) E
+
 
 /--
-Interpret a single procedure call.
-
-Importantly, this creates a separate Env to execute the body of the procedure with,
-which initially only contains input/output variables.
-The resulting Env is the original passed in Env with the output variables copied back into it.
-The call mode `mode` decides how a call to an opaque procedure (`Body.isOpaque`) runs
-(`CallMode.runsContract`): under `CallMode.contract` it runs as its contract, under
-`CallMode.execute` its body runs; a call to an abstract procedure runs as its contract in both
-modes. A call run as its contract asserts the callee's non-free preconditions, and a failing one is
-an assertion failure as for any `assert`. Then, for a callee none of whose postconditions reads an
-output (inout or output-only), each output gets a fresh value, distinct for each call and each
-output, and the postconditions, which read only inputs and the call-time values `old X` of the
-input and inout parameters, are assumed (skipped, like every assumption, when the environment
-ignores assumptions). A callee with a postcondition that reads an output stops the run with an
-error naming that output: the run chooses no value for it, so the contract cannot be followed
-concretely. This error does not depend on whether assumptions are ignored, so a postcondition on
-an output is never dropped.
+Run `call procName(args; out lhs)` from `E` under `EvalM` (`Program.callEval`) in call mode `mode`,
+with run fuel `fuel` and the evaluation fuel of `E`. A false assertion is collected into
+`E.assertFailures` (most recent first) when `E.collectAllAssertFailures` holds and stops the run
+otherwise; an `assume` is skipped when `E.ignoreAssumes` holds and enforced otherwise. Unless
+`E.pickDefaults` holds, the run stops before it reads a value the program leaves unspecified
+(`ChoicePolicy.halt`: a nondeterministic choice whose value an assertion, guard or output may read,
+an integer division or remainder by zero, a destructor of another constructor, also inside the
+body of a recursive function); with it, such a value is the default of its type
+(`ChoicePolicy.pickDefault`). The outputs are computed into fresh targets
+(`Env.genVars`), an output that is also an input starting from that input, and copied into `lhs`.
+A run that stops sets `error` (`evalHaltError`), and leaves `lhs` unset. A run that a failed
+`assert` ends, at the assumption of its condition (`EvalCallResult.failedAssertEnd?`), sets the
+`AssertFail` of that assertion.
 -/
 def Command.runCall (mode : Imperative.CallMode) (lhs : List Expression.Ident)
     (procName : String) (args : List Expression.Expr) (fuel : Nat) (E : Env) : Env :=
-    match fuel with
-    | 0 => { E with error := some .OutOfFuel }
-    | fuel' + 1 =>
-    match Program.Procedure.find? E.program ⟨procName, ()⟩ with
-    | none => CmdEval.updateError E (.Misc s!"procedure '{procName}' not found")
-    | some proc =>
-        match args.mapM (Lambda.LExpr.run E.exprEnv) with
-        | .error s => CmdEval.updateError E (.Misc s)
-        | .ok argVals =>
-          let formalBindings : List (CoreIdent × (Option Lambda.LMonoTy × Expression.Expr)) :=
-            proc.header.inputs.keys.zip proc.header.inputs.values |>.zip argVals
-            |>.map fun ((name, ty), val) => (name, (some ty, val))
-          if argVals.length != proc.header.inputs.keys.length then
-            CmdEval.updateError E (.Misc s!"procedure '{procName}': expected {proc.header.inputs.keys.length} arguments, got {argVals.length}")
-          else
-            -- An output formal starts from the caller's current value of the variable it is
-            -- written back to, as `Imperative.CallEntry` reads the caller's `out` variables.
-            let outputBindings : List (CoreIdent × (Option Lambda.LMonoTy × Expression.Expr)) :=
-              (proc.header.outputs.keys.zip proc.header.outputs.values).zipIdx.map
-                fun ((name, ty), i) =>
-                  let val := (lhs[i]? >>= E.exprEnv.state.find?).map (·.snd)
-                  (name, (some ty, val.getD (Lambda.LExpr.read evalLoc name none)))
-            let callEnv : Env := { E with
-              exprEnv := { E.exprEnv with
-                state := [formalBindings ++ outputBindings] } }
-            let ops : Imperative.RunOps Expression Command Env := {
-              -- Guards are compared with `HasBool.tt` by `==`, so the result's
-              -- locations are normalized to `valueLoc` (metadata does not affect
-              -- the value, only the `==` with the located literal `HasBool.tt`).
-              evalExpr := fun E e =>
-                some ((Lambda.LExpr.evalWithLState E.exprEnv.config.fuel E.exprEnv e).fst.replaceMetadata (fun _ => valueLoc))
-              evalCmd := Command.run mode fuel'
-              pushScope := fun E => E.pushEmptyScope
-              popScope := fun E => E.popScope
-              hasError := fun E => E.error.isSome
-              addError := fun E msg => CmdEval.updateError E (.Misc msg)
-            }
-            -- The kind of a callee run as its contract, for diagnostics.
-            let kind := if proc.body.isAbstract then "abstract" else "opaque"
-            -- The callee's contract, run in place of its body.
-            let runContract (_ : Unit) : Imperative.RunConfig Expression Command Env :=
-              let constrained := proc.header.outputs.keys.find? fun o =>
-                proc.spec.postconditions.values.any fun check =>
-                  (Lambda.LExpr.freeVars check.expr).any (·.1 == o)
-              let refusal : Option String := constrained.map fun (o : CoreIdent) =>
-                s!"its postcondition constrains the havocked output '{o.name}'"
-              match refusal with
-              | none =>
-                -- `old X` of an input or inout parameter `X` denotes its value at the call, as in
-                -- call elimination.
-                let oldBindings := formalBindings.map
-                  fun ((name, v) : CoreIdent × (Option Lambda.LMonoTy × Expression.Expr)) =>
-                    (CoreIdent.mkOld name.name, v)
-                let contract := proc.contractStmts proc.header.outputs.keys #[]
-                Imperative.runStmt ops fuel' (.stmts contract { callEnv with
-                  exprEnv := { callEnv.exprEnv with
-                    state := [formalBindings ++ outputBindings ++ oldBindings] } })
-              | some reason =>
-                match Imperative.runStmt ops fuel' (.stmts proc.preconditionAsserts callEnv) with
-                | .terminal callEnv' =>
-                  if callEnv'.error.isSome then .terminal callEnv' else
-                  .terminal (CmdEval.updateError callEnv' (.Misc
-                    s!"cannot concretely execute the call to the {kind} procedure '{procName}': \
-                      {reason}"))
-                | cfg => cfg
-            let configAfter := match proc.body with
-              | .structured ss _ =>
-                if mode.runsContract proc.body then runContract () else
-                let config : Imperative.RunConfig Expression Command Env :=
-                  .stmts ss callEnv
-                Imperative.runStmt ops fuel' config
-              | .cfg g _ =>
-                if mode.runsContract proc.body then runContract () else
-                Imperative.runCFG ops g.blocks fuel' g.entry callEnv
-              | .abstract => runContract ()
-            match configAfter with
-            | .terminal callEnv' =>
-              -- The names the call generated stay used, so a later call cannot generate them again.
-              let E := { E with
-                assertFailures := callEnv'.assertFailures
-                havocOrigins := callEnv'.havocOrigins
-                exprEnv := { E.exprEnv with config := { E.exprEnv.config with
-                  names := callEnv'.exprEnv.config.names } } }
-              match callEnv'.error with
-              | some _ => { E with error := callEnv'.error }
-              | none =>
-                if lhs.length != proc.header.outputs.keys.length then
-                  CmdEval.updateError E (.Misc s!"procedure '{procName}': expected {proc.header.outputs.keys.length} output arguments, got {lhs.length}")
-                else
-                  let outputVals := proc.header.outputs.keys.map fun name =>
-                    (callEnv'.exprEnv.state.findD name (none,
-                        Lambda.LExpr.read evalLoc name none)).snd
-                  -- The fresh value the output of a callee run as its contract gets is remembered
-                  -- with the call, for a later diagnostic that reads it.
-                  let fresh : List (CoreIdent × String × String × String) :=
-                    (proc.header.outputs.keys.zip outputVals).filterMap fun (o, v) =>
-                      match v with
-                      | .read _ x _ => some (x, kind, procName, o.name)
-                      | _ => none
-                  let E := if mode.runsContract proc.body then
-                      { E with havocOrigins := fresh ++ E.havocOrigins }
-                    else E
-                  lhs.zip outputVals |>.foldl (fun env (name, val) =>
-                    env.insertInContext (name, none) val) E
-            | cfg => CmdEval.updateError
-                { E with assertFailures := cfg.state.assertFailures }
-                (.Misc "failed to terminate")
-
-def Command.run (mode : Imperative.CallMode) (fuel : Nat) (E : Env) (c : Command) : Env :=
-  match c with
-  | .cmd c =>
-    Imperative.Cmd.run E c
-  | .call pname _ args _md =>
-    if let some msg := callError? E.program pname args then
-      CmdEval.updateError E (.Misc (illFormedCallText msg))
-    else
-    Command.runCall mode (CallArg.getLhs args) pname (CallArg.getInputExprs args) fuel E
-
-end
+  Command.runCallIn (Program.EvalPrep.of (Command.callOpts mode E) E) lhs procName args fuel E
 
 end Statement
 end Core

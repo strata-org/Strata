@@ -27,6 +27,10 @@ procedure testInnerExitValue()
   check innerExitValue(1) == 12
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -48,6 +52,8 @@ procedure testInnerExitInContract()
   check innerExitInContract(-1) == -1
 //      ^^^^^^^^^^^^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: missing L15 error: precondition does not hold
+// current cortex-verify: extra L15 error: precondition could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -60,6 +66,7 @@ procedure ownLabelValue(c: bool) returns (r: int)
 //     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: an `exit` or `return` inside an assigned block value is not YET supported in transparent bodies or contracts
   return r
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a goto to the unknown label 'v']
 #end
 
 #eval testLaurelVerification <|
@@ -76,4 +83,5 @@ procedure outerLabelValue(c: bool) returns (r: int)
   } done;
   return r
 };
+// current cortex-verify: missing L7 error: an `exit` or `return` inside an assigned block value is not YET supported in transparent bodies or contracts
 #end

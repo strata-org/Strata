@@ -22,6 +22,9 @@ Typing and denotation results for ADT constructor applications.
 - `constr_callOfLFunc_argTys_eq` — constructor calls at the same result type have equal arg type lists
 - `callOfLFunc_constr_disjoint_denote` — different constructors at the same type denote to different values
 - `callOfLFunc_constr_injective_denote` — same constructor, equal denotation implies pointwise equal arguments
+- `constr_callOfLFunc_argTys_eqOpen`, `callOfLFunc_constr_disjoint_denoteOpen`,
+  `callOfLFunc_constr_injective_denoteOpen` — the same for expressions typed in a context `Δ`,
+  under a bound-variable valuation of `Δ`
 - `constr_induction_on` — induction over any set of datatype sorts (for example, one datatype
   instance or one mutual block), derived from `ConstrInterpConsistent.constr_induction`
 - `ConstrInterpConsistent.constr_inversion` — every value of a datatype sort is
@@ -93,17 +96,19 @@ This is because:
    so equal output substitutions force equal input substitutions
 4. Hence `argTys₁ = argTys₂`
 -/
-theorem constr_callOfLFunc_argTys_eq
+/-- Two calls of the same constructor at the same result type `τ`, with arguments typed in the
+context `Δ`, have equal argument type lists. -/
+theorem constr_callOfLFunc_argTys_eqOpen
     {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
-    {F : @Factory T}
+    {F : @Factory T} {Δ : List LMonoTy}
     {e₁ e₂ : LExprM T} {τ : LMonoTy}
     {callee₁ callee₂ : LExprM T}
     {args₁ args₂ : List (LExprM T)} {fn : LFunc T}
     {argTys₁ argTys₂ : List LMonoTy}
     (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, fn))
     (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, fn))
-    (h_args₁ : List.Rel₂ (LExpr.HasTypeA []) args₁ argTys₁)
-    (h_args₂ : List.Rel₂ (LExpr.HasTypeA []) args₂ argTys₂)
+    (h_args₁ : List.Rel₂ (LExpr.HasTypeA Δ) args₁ argTys₁)
+    (h_args₂ : List.Rel₂ (LExpr.HasTypeA Δ) args₂ argTys₂)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
     (hfwf : FactoryWF F)
     (h_output_covers : ∀ v, v ∈ fn.typeArgs → v ∈ LMonoTy.freeVars fn.output)
@@ -141,6 +146,28 @@ theorem constr_callOfLFunc_argTys_eq
   -- Step 7: Conclude
   rw [hargs₁_eq, hargs₂_eq, h_same]
 
+/-- Two calls of the same ADT constructor `fn` at the same result type `τ`, with closed
+arguments, have equal argument type lists. -/
+theorem constr_callOfLFunc_argTys_eq
+    {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
+    {F : @Factory T}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)} {fn : LFunc T}
+    {argTys₁ argTys₂ : List LMonoTy}
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, fn))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, fn))
+    (h_args₁ : List.Rel₂ (LExpr.HasTypeA []) args₁ argTys₁)
+    (h_args₂ : List.Rel₂ (LExpr.HasTypeA []) args₂ argTys₂)
+    (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
+    (hfwf : FactoryWF F)
+    (h_output_covers : ∀ v, v ∈ fn.typeArgs → v ∈ LMonoTy.freeVars fn.output)
+    (hcallee₁ : ∃ m n, callee₁ = .op m n (some (LMonoTy.mkArrow' τ argTys₁)))
+    (hcallee₂ : ∃ m n, callee₂ = .op m n (some (LMonoTy.mkArrow' τ argTys₂)))
+    : argTys₁ = argTys₂ :=
+  constr_callOfLFunc_argTys_eqOpen hcall₁ hcall₂ h_args₁ h_args₂ hoc₁ hoc₂ hfwf h_output_covers
+    hcallee₁ hcallee₂
+
 /-- For ADT constructors (as witnessed by `ConstrWellFormed`), all type
 arguments appear as free variables in the output type. This derives the
 `h_output_covers` hypothesis needed by `constr_callOfLFunc_argTys_eq`
@@ -175,6 +202,30 @@ theorem constrFunc_output_covers_typeArgs
       | inr h => right; exact ih h
   exact h_ftvar_freeVars d.typeArgs hv
 
+/-- `constr_callOfLFunc_argTys_eqOpen` with `ConstrWellFormed` instead of the explicit
+`h_output_covers` hypothesis. -/
+theorem constr_callOfLFunc_argTys_eqOpen'
+    {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
+    {F : @Factory T} {tf : @TypeFactory T.IDMeta} {Δ : List LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)} {fn : LFunc T}
+    {argTys₁ argTys₂ : List LMonoTy}
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, fn))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, fn))
+    (h_args₁ : List.Rel₂ (LExpr.HasTypeA Δ) args₁ argTys₁)
+    (h_args₂ : List.Rel₂ (LExpr.HasTypeA Δ) args₂ argTys₂)
+    (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
+    (hfwf : FactoryWF F)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
+    (hconstr : fn.isConstr = true)
+    (hcallee₁ : ∃ m n, callee₁ = .op m n (some (LMonoTy.mkArrow' τ argTys₁)))
+    (hcallee₂ : ∃ m n, callee₂ = .op m n (some (LMonoTy.mkArrow' τ argTys₂)))
+    : argTys₁ = argTys₂ :=
+  constr_callOfLFunc_argTys_eqOpen hcall₁ hcall₂ h_args₁ h_args₂ hoc₁ hoc₂ hfwf
+    (constrFunc_output_covers_typeArgs hcwf (callOfLFunc_func_mem _ _ _ _ _ false hcall₁) hconstr)
+    hcallee₁ hcallee₂
+
 /-- Corollary: `constr_callOfLFunc_argTys_eq` with `ConstrWellFormed` instead
 of the explicit `h_output_covers` hypothesis. -/
 theorem constr_callOfLFunc_argTys_eq'
@@ -199,19 +250,20 @@ theorem constr_callOfLFunc_argTys_eq'
     (constrFunc_output_covers_typeArgs hcwf (callOfLFunc_func_mem _ _ _ _ _ false hcall₁) hconstr)
     hcallee₁ hcallee₂
 
-/-- If two constructor applications with different constructor names are well-typed
-at the same type, their denotations differ. -/
-theorem callOfLFunc_constr_disjoint_denote
+/-- If two constructor applications with different constructor names are well-typed at the same
+type in the context `Δ`, their denotations under the bound-variable valuation `bv` differ. -/
+theorem callOfLFunc_constr_disjoint_denoteOpen
     {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
     (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
+    {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ)
     {F : @Factory T} {tf : @TypeFactory T.IDMeta}
     {e₁ e₂ : LExprM T} {τ : LMonoTy}
     {callee₁ callee₂ : LExprM T}
     {args₁ args₂ : List (LExprM T)}
     {f₁ f₂ : LFunc T.mono.base}
-    (h₁ : LExpr.HasTypeA [] e₁ τ)
-    (h₂ : LExpr.HasTypeA [] e₂ τ)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (h₂ : LExpr.HasTypeA Δ e₂ τ)
     (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f₁))
     (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f₂))
     (hconstr₁ : f₁.isConstr = true) (hconstr₂ : f₂.isConstr = true)
@@ -220,13 +272,13 @@ theorem callOfLFunc_constr_disjoint_denote
     (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
     (htfwf : TypeFactoryWF tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
-    : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ ≠
-      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ := by
+    : LExpr.denote tcInterp opInterp fvarVal vt bv e₁ τ h₁ ≠
+      LExpr.denote tcInterp opInterp fvarVal vt bv e₂ τ h₂ := by
   -- Decompose both denotations via callOfLFunc_denote
   obtain ⟨argTys₁, ty_op₁, m₁, name₁, h_args₁, hty_op₁, hcallee₁, hdenote₁⟩ :=
-    callOfLFunc_denote tcInterp opInterp fvarVal vt hcall₁ h₁
+    callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bv hcall₁ h₁
   obtain ⟨argTys₂, ty_op₂, m₂, name₂, h_args₂, hty_op₂, hcallee₂, hdenote₂⟩ :=
-    callOfLFunc_denote tcInterp opInterp fvarVal vt hcall₂ h₂
+    callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bv hcall₂ h₂
   subst hty_op₁; subst hty_op₂
   -- Connect names: name₁.name = f₁.name.name, name₂.name = f₂.name.name
   obtain ⟨_, fname₁, _, hcallee₁', hget₁⟩ := FactoryG.callOfLFunc_getElem? hcall₁
@@ -319,8 +371,8 @@ theorem callOfLFunc_constr_disjoint_denote
     rw [substTyVars_mkArrow', h_outputSort_eq₂_vt1, h_inputSorts_eq₂_vt1, hvals₂]
   have h_output_sorts_eq : LMonoTy.substTyVars vt'₁ f₁.output = LMonoTy.substTyVars vt'₁ f₂.output := by
     rw [h_same_output]
-  let dArgs₁ := denoteArgs tcInterp opInterp fvarVal vt .nil args₁ argTys₁ h_args₁
-  let dArgs₂ := denoteArgs tcInterp opInterp fvarVal vt .nil args₂ argTys₂ h_args₂
+  let dArgs₁ := denoteArgs tcInterp opInterp fvarVal vt bv args₁ argTys₁ h_args₁
+  let dArgs₂ := denoteArgs tcInterp opInterp fvarVal vt bv args₂ argTys₂ h_args₂
   have h_convert₁ := applyArgs_cast_eq
     (substTyVars_mkArrow' vt τ argTys₁) h₁_sort
     (hvals₁ ▸ h_inputSorts_eq₁) h_outputSort_eq₁
@@ -333,9 +385,9 @@ theorem callOfLFunc_constr_disjoint_denote
     dArgs₂
   grind
 
-/-- If two applications of the same constructor are well-typed at the same type
-and denote to equal values, then their arguments denote pairwise equal. -/
-theorem callOfLFunc_constr_injective_denote
+/-- If two constructor applications with different constructor names are well-typed
+at the same type, their denotations differ. -/
+theorem callOfLFunc_constr_disjoint_denote
     {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
     (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
     (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
@@ -343,30 +395,58 @@ theorem callOfLFunc_constr_injective_denote
     {e₁ e₂ : LExprM T} {τ : LMonoTy}
     {callee₁ callee₂ : LExprM T}
     {args₁ args₂ : List (LExprM T)}
-    {f : LFunc T.mono.base}
+    {f₁ f₂ : LFunc T.mono.base}
     (h₁ : LExpr.HasTypeA [] e₁ τ)
     (h₂ : LExpr.HasTypeA [] e₂ τ)
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f₁))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f₂))
+    (hconstr₁ : f₁.isConstr = true) (hconstr₂ : f₂.isConstr = true)
+    (hdiffname : f₁.name.name ≠ f₂.name.name)
+    (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
+    (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
+    (htfwf : TypeFactoryWF tf)
+    (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
+    : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ ≠
+      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ :=
+  callOfLFunc_constr_disjoint_denoteOpen tcInterp opInterp fvarVal vt .nil h₁ h₂ hcall₁ hcall₂
+    hconstr₁ hconstr₂ hdiffname hoc₁ hoc₂ hfwf hcwf htfwf hConstrIC
+
+/-- If two applications of the same constructor are well-typed at the same type in the context
+`Δ` and denote equal values under the bound-variable valuation `bv`, then their arguments denote
+pairwise equal values there. -/
+theorem callOfLFunc_constr_injective_denoteOpen
+    {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
+    (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
+    (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
+    {Δ : List LMonoTy} (bv : BVarVal tcInterp vt Δ)
+    {F : @Factory T} {tf : @TypeFactory T.IDMeta}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)}
+    {f : LFunc T.mono.base}
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (h₂ : LExpr.HasTypeA Δ e₂ τ)
     (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f))
     (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f))
     (hconstr : f.isConstr = true)
     (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
     (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
     (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
-    (heq : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
-           LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂)
+    (heq : LExpr.denote tcInterp opInterp fvarVal vt bv e₁ τ h₁ =
+           LExpr.denote tcInterp opInterp fvarVal vt bv e₂ τ h₂)
     : ∀ (i : Nat) (a₁ a₂ : LExprM T) (σ : LMonoTy),
         args₁[i]? = some a₁ → args₂[i]? = some a₂ →
-        (ha₁ : LExpr.HasTypeA [] a₁ σ) → (ha₂ : LExpr.HasTypeA [] a₂ σ) →
-        LExpr.denote tcInterp opInterp fvarVal vt .nil a₁ σ ha₁ =
-        LExpr.denote tcInterp opInterp fvarVal vt .nil a₂ σ ha₂ := by
+        (ha₁ : LExpr.HasTypeA Δ a₁ σ) → (ha₂ : LExpr.HasTypeA Δ a₂ σ) →
+        LExpr.denote tcInterp opInterp fvarVal vt bv a₁ σ ha₁ =
+        LExpr.denote tcInterp opInterp fvarVal vt bv a₂ σ ha₂ := by
   -- Decompose both denotations via callOfLFunc_denote
   obtain ⟨argTys₁, ty_op₁, m₁, name₁, h_args₁, hty_op₁, hcallee₁, hdenote₁⟩ :=
-    callOfLFunc_denote tcInterp opInterp fvarVal vt hcall₁ h₁
+    callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bv hcall₁ h₁
   obtain ⟨argTys₂, ty_op₂, m₂, name₂, h_args₂, hty_op₂, hcallee₂, hdenote₂⟩ :=
-    callOfLFunc_denote tcInterp opInterp fvarVal vt hcall₂ h₂
+    callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bv hcall₂ h₂
   -- Get argTys₁ = argTys₂
   have hargTys : argTys₁ = argTys₂ :=
-    constr_callOfLFunc_argTys_eq' hcall₁ hcall₂ h_args₁ h_args₂ hoc₁ hoc₂ hfwf hcwf hconstr
+    constr_callOfLFunc_argTys_eqOpen' hcall₁ hcall₂ h_args₁ h_args₂ hoc₁ hoc₂ hfwf hcwf hconstr
       ⟨m₁, name₁, hty_op₁ ▸ hcallee₁⟩
       ⟨m₂, name₂, hty_op₂ ▸ hcallee₂⟩
   subst hargTys
@@ -403,8 +483,8 @@ theorem callOfLFunc_constr_injective_denote
   have hmem := callOfLFunc_func_mem _ _ _ _ _ false hcall₁
   have hinj := hConstrIC.constr_injective f hmem hconstr vt'
   have hvals : f.inputs.values = f.inputs.map Prod.snd := ListMap.values_eq_map_snd f.inputs
-  let dArgs₁ := denoteArgs tcInterp opInterp fvarVal vt .nil args₁ argTys₁ h_args₁
-  let dArgs₂ := denoteArgs tcInterp opInterp fvarVal vt .nil args₂ argTys₁ h_args₂
+  let dArgs₁ := denoteArgs tcInterp opInterp fvarVal vt bv args₁ argTys₁ h_args₁
+  let dArgs₂ := denoteArgs tcInterp opInterp fvarVal vt bv args₂ argTys₁ h_args₂
   -- Convert heq to fullSort form via applyArgs_cast_eq
   have h₂ : LMonoTy.substTyVars vt (LMonoTy.mkArrow' τ argTys₁) =
       LSort.mkArrow (LMonoTy.substTyVars vt' f.output)
@@ -454,8 +534,37 @@ theorem callOfLFunc_constr_injective_denote
   obtain ⟨σ₁, hσ₁, hta₁'⟩ := List.Rel₂.getElem?_some h_args₁ ha₁
   have hσ_eq : σ₁ = σ := HasTypeA_unique hta₁' hta₁
   subst hσ_eq
-  exact denoteArgs_eq_implies_denote_eq tcInterp opInterp fvarVal vt .nil
+  exact denoteArgs_eq_implies_denote_eq tcInterp opInterp fvarVal vt bv
     h_args₁ h_args₂ hdArgs_eq i a₁ a₂ σ₁ ha₁ ha₂ hσ₁ hta₁ hta₂
+
+/-- If two applications of the same constructor are well-typed at the same type
+and denote to equal values, then their arguments denote pairwise equal. -/
+theorem callOfLFunc_constr_injective_denote
+    {T : LExprParams} [DecidableEq T.IDMeta] [Inhabited T.mono.base.IDMeta]
+    (tcInterp : TyConstrInterp) (opInterp : OpInterp tcInterp)
+    (fvarVal : FreeVarVal T tcInterp) (vt : TyVarVal)
+    {F : @Factory T} {tf : @TypeFactory T.IDMeta}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    {callee₁ callee₂ : LExprM T}
+    {args₁ args₂ : List (LExprM T)}
+    {f : LFunc T.mono.base}
+    (h₁ : LExpr.HasTypeA [] e₁ τ)
+    (h₂ : LExpr.HasTypeA [] e₂ τ)
+    (hcall₁ : FactoryG.callOfLFunc F e₁ = some (callee₁, args₁, f))
+    (hcall₂ : FactoryG.callOfLFunc F e₂ = some (callee₂, args₂, f))
+    (hconstr : f.isConstr = true)
+    (hoc₁ : OpsConsistent F e₁) (hoc₂ : OpsConsistent F e₂)
+    (hfwf : FactoryWF F) (hcwf : FactoryG.ConstrWellFormed F tf)
+    (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
+    (heq : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
+           LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂)
+    : ∀ (i : Nat) (a₁ a₂ : LExprM T) (σ : LMonoTy),
+        args₁[i]? = some a₁ → args₂[i]? = some a₂ →
+        (ha₁ : LExpr.HasTypeA [] a₁ σ) → (ha₂ : LExpr.HasTypeA [] a₂ σ) →
+        LExpr.denote tcInterp opInterp fvarVal vt .nil a₁ σ ha₁ =
+        LExpr.denote tcInterp opInterp fvarVal vt .nil a₂ σ ha₂ :=
+  callOfLFunc_constr_injective_denoteOpen tcInterp opInterp fvarVal vt .nil h₁ h₂ hcall₁ hcall₂
+    hconstr hoc₁ hoc₂ hfwf hcwf hConstrIC heq
 
 section ConstrInduction
 

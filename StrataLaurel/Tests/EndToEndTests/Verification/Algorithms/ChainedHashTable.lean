@@ -45,6 +45,7 @@ procedure put(t: Sequence<Sequence<int>>, key: int) returns (res: Sequence<Seque
   if inChain(c, key) then { res := t }
   else { res := seqUpdate(t, b, seqBuild(c, key)) }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'bucketOf', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -85,4 +86,5 @@ procedure put(t: Sequence<Sequence<int>>, key: int) returns (res: Sequence<Seque
   if inChain(c, key) then { res := t }
   else { res := seqUpdate(t, 0, seqBuild(seqSelect(t, 0), key)) }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'bucketOf', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position]
 #end

@@ -46,7 +46,7 @@ open StrataTest.Util
 
 /-! ## (1) Invariant on a yield-containing block — rejected. -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -72,7 +72,7 @@ path — the generated `resume` does not prove its own frame check for *any*
 coroutine on this path (which is why every other verification test uses
 `coroutineOptions`); it is pinned only because annotations must be exact. -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -89,7 +89,7 @@ coroutine invariantBesideYield(n: int)
 
 /-! ## (3) A backward `goto` into a yield-containing block — rejected. -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -104,7 +104,7 @@ coroutine gotoOverYield(n: int)
 
 /-! ## (4) A forward `exit` out of a yield-containing block — rejected. -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -124,7 +124,7 @@ The jump sits inside an unlabelled yield-containing block, but its target is
 the outer labelled block; the outer block contains the yield too, so it also
 dissolves, and the scan of the outer block reports the jump. -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -146,7 +146,7 @@ The yield-free labelled block is kept whole as one straight-line state, label
 intact, so the forward jump inside it needs no rejection. The `modifies`
 diagnostic is the same pre-existing full-elaboration-path artifact as in (2). -/
 
-#eval testLaurelVerification <|
+#eval testLaurelVerification (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

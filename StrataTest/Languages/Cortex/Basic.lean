@@ -214,9 +214,9 @@ def castEvents (v : Int) (mode : CastMode) : Option (List String) :=
 #guard ((castRun 5 .check).map (·.1)) == some (some (intC 5))
 #guard castFailures 5 .check == some 0
 #guard castFailures 0 .check == some 1
-#guard castEvents 0 .check == some ["check constraint_pos_0"]
+#guard castEvents 0 .check == some ["check constraint_pos"]
 #guard castFailures 0 .assume == some 0
-#guard castEvents 0 .assume == some ["assume constraint_pos_0"]
+#guard castEvents 0 .assume == some ["assume constraint_pos"]
 
 /-! A read of a field of a constrained type nested in an expression is assumed to hold a value
 of that type when its receiver is allocated (`LowerCTE.readAssumes`); the read a cast assigns

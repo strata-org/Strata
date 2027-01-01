@@ -16,7 +16,7 @@ Properties of `LExpr.CtorsIn` and `LConst.ctorsIn` (`LConstData.lean`).
 - `LConst.ctorsIn_of_hasData_false`, `LExpr.ctorsIn_of_hasData_false` — a constant, or an
   expression, with no datatype value is `ctorsIn` in every factory.
 - `FactoryG.exists_of_isGroundConstr` — a ground constructor is a constructor function of the
-  factory at that signature.
+  factory whose signature, with every type variable read as one sort, is that signature.
 - `LConst.isGroundConstr_of_mem_dataOps` — the operators of the datatype values in a constant
   `ctorsIn` in a factory name its ground constructors.
 -/
@@ -251,11 +251,11 @@ theorem FactoryG.isGroundConstr_mono {F G : Factory T}
   | some f => rw [hF] at hc; rw [h n f hF]; exact hc
 
 /-- A ground constructor of `F` (`FactoryG.isGroundConstr`) is a constructor function of `F` under
-    its name, at that signature. -/
+    its name whose signature, with every type variable read as `s.paramSort`, is that signature. -/
 theorem FactoryG.exists_of_isGroundConstr {F : Factory T} {n : String} {as : List LSort}
     {s : LSort} (h : F.isGroundConstr n as s = true) :
-    ∃ f, F[n]? = some f ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
-      f.inputs.values = as.map (·.toMonoTy) := by
+    ∃ f, F[n]? = some f ∧ f.isConstr = true ∧ f.output.sortAt s.paramSort = s ∧
+      f.inputs.values.map (·.sortAt s.paramSort) = as := by
   unfold FactoryG.isGroundConstr at h
   cases hF : F[n]? with
   | none => rw [hF] at h; cases h

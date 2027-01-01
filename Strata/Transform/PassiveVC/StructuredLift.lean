@@ -265,7 +265,8 @@ private theorem cmdStep_mask {J σ σ₁ : CoreStore} {f : Expression.Factory} {
     cases h with
     | cmd_sem h =>
       cases h <;> first
-        | exact ⟨_, .cmd_sem .eval_assert, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
+        | exact ⟨_, .cmd_sem .eval_assert,
+            .cons ⟨rfl, rfl, rfl, he⟩ (.cons ⟨rfl, rfl, rfl, he⟩ .nil)⟩
         | exact ⟨_, .cmd_sem .eval_check, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
         | exact ⟨_, .cmd_sem .eval_assume, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩
         | exact ⟨_, .cmd_sem .eval_cover, .cons ⟨rfl, rfl, rfl, he⟩ .nil⟩

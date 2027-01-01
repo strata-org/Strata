@@ -10,10 +10,10 @@ import Strata.Languages.Core.PathExplorerOverapproxCFGCorrect
 /-!
 ## Axioms of the path explorer's over-approximation theorems
 
-The over-approximation theorems of the symexec phase (`--vcgen symexec`, the path explorer, in
-per-path mode), for a procedure's run, for the pipeline phase and for the phase run on the type
-checker's output, depend on the standard axioms only. So do the theorems for CFG bodies and for
-every procedure.
+The over-approximation theorems of the symexec phase (`--vcgen symexec`, the path explorer,
+under every merge policy), for a procedure's run, for the pipeline phase and for the phase run on
+the type checker's output, depend on the standard axioms only. So do the theorems for CFG bodies
+and for every procedure.
 -/
 
 /--

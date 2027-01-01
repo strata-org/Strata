@@ -57,6 +57,8 @@ procedure catchesConcreteThrows() returns (out: int)
   bx#val := 7;
   try { out := unbox(bx); check out == 7 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## The `throws` type IS the type variable
@@ -80,6 +82,8 @@ procedure catchesTypeVariableThrows() returns (out: int)
   bx#val := 7;
   try { out := unbox(bx); check out == 7 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- SOUNDNESS twin: the value on the normal path is still the field's, so a false claim about it
@@ -101,6 +105,8 @@ procedure catchesTypeVariableThrowsFalse() returns (out: int)
   try { out := unbox(bx); check out == 999 } catch c { out := 0 }
 //                        ^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A GENERIC COMPOSITE in the `throws` type only
@@ -123,6 +129,8 @@ procedure catchesGenericCompositeThrows() returns (out: int)
 {
   try { out := mayThrow(3); check out == 3 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support a non-composite throws type]
 #end
 
 /-! A generic procedure's `throws (e: Err<T>)` names no instantiation: `Err<int>` appears only in
@@ -145,6 +153,8 @@ procedure catchesCloneThrows() returns (out: int)
   bx#val := 7;
   try { out := mayThrow(bx); check out == 7 } catch c { out := c#code }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- Verification-only: nothing calls `mayThrow`, so its only clone is the one at its witness type,
@@ -155,6 +165,7 @@ program Laurel;
 composite Box<T> { var val: T }
 composite Err<T> { var code: T }
 procedure mayThrow<T>(b: Box<T>) returns (r: T) throws (e: Err<T>) opaque ensures r == b#val { r := b#val };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- Verification-only: an uncaught call is reported by the verifier, which must see the clone's
@@ -175,6 +186,7 @@ procedure doesNotCatchCloneThrows() returns (out: int)
   out := mayThrow(bx)
 //       ^^^^^^^^^^^^ error: call does not throw an uncaught 'Err$a1$int' does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A call throws at its instantiation
@@ -199,6 +211,8 @@ procedure bindingAtInstantiation() returns (out: int)
   out := c#v;
   check out == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrS']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrS']
 #end
 
 -- Called at an `int` and at a `bool`, each call's lowered result is declared at its own
@@ -218,6 +232,8 @@ procedure twoInstantiations() returns (out: int)
   try { flag := g(false, false) } catch d { flag := true };
   check out == 6 && !flag
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'g']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'g']
 #end
 
 /-! ## The exception ESCAPES into a caller that declares its own `throws`
@@ -247,6 +263,8 @@ procedure escapesIntoMatchingThrows() returns (out: int)
   bx#val := 7;
   try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #eval testLaurelExecution {} <|
@@ -265,6 +283,8 @@ procedure escapesWithAppliedTypeVariable() returns (out: int)
   bx#val := 7;
   try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support a non-composite throws type, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## The deferral is not a hole: a MISMATCHED escape is still rejected
@@ -296,4 +316,5 @@ procedure escapesIntoMismatchedThrows() returns (out: int)
   bx#val := 7;
   try { out := caller(bx); check out == 7 } catch c { out := 0 }
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure 'caller' may throw 'int', which is not a subtype of its declared `throws` type 'bool']
 #end

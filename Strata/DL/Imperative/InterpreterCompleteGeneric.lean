@@ -701,9 +701,17 @@ private theorem obs_stepBaseCmdStore_complete_on (obs : InterpObs P m) (cfgr : o
       by simpa using hd.update _ hr,
       fun k hk => ?_, traceExt_of_eq h2⟩
     simp [stepBaseCmdStore, hro, hty σ.get ro hsd hro, h1, hv, ht]
+  | eval_assert =>
+    obtain ⟨s1, h1⟩ :=
+      hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
+    obtain ⟨s2, h2⟩ :=
+      hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) s1 (hQ _ (.tail _ (.head _)))
+    exact ⟨0, σ, s2, rfl, hd, fun _ _ => by
+        simp [*, Cmd.rEmittedEvents, List.forM_cons, InterpObs.run_bind],
+      (traceExt_single (obs.emit_trace _ _ _ _ _ h1)).append
+        (traceExt_single (obs.emit_trace _ _ _ _ _ h2))⟩
   | _ =>
     obtain ⟨s, h1⟩ := (by first
-      | exact hemit F (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
       | exact hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
       | exact hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _))
       | exact hemit F (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hQ _ (.head _)))
@@ -1348,9 +1356,18 @@ theorem oracleCmdEngE_follows (obs : InterpObs P m) (cfgr : obs.Cfg) {F : P.Fact
       simp [stepBaseCmdStore, hro, hMono _ _ _ _ _ _ hk hb, hv, ht]
     | eval_init_nondet | eval_set_nondet =>
       simp [CmdDeterministic, ExprOrNondet.isDet] at hdet
+    | eval_assert =>
+      obtain ⟨s1, h1⟩ :=
+        hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
+      obtain ⟨s2, h2⟩ :=
+        hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) s1 (hq _ (.tail _ (.head _)))
+      exact ⟨0, σ, s2, rfl, hd, fun _ _ => by
+          simp [*, Cmd.rEmittedEvents, List.forM_cons, InterpObs.run_bind],
+        hf.emit _ _ _ _ _ h2 (hf.emit _ _ _ _ _ h1 hst),
+        (traceExt_single (obs.emit_trace _ _ _ _ _ h1)).append
+          (traceExt_single (obs.emit_trace _ _ _ _ _ h2))⟩
     | _ =>
       obtain ⟨s, h1⟩ := (by first
-        | exact hemit F (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
         | exact hemit F (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
         | exact hemit F (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _))
         | exact hemit F (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st (hq _ (.head _)))

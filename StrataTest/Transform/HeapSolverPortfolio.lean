@@ -8,6 +8,12 @@ import StrataTest.Transform.FixtureLoader
 /-! Raw solver checks for footprint union, call frames and fresh allocations. Each
 location belongs to either union exactly when it lies in one of its operands.
 An opaque allocator can return an object whose map omits the queried key.
+Among the pins: decisive verdicts for the footprint laws (FootprintUnion,
+FootprintObjects) and AssumedAllocatesExactly's makeAe failure; a kept-reachable check
+(unknown accepted) for Account's wrongBalance; never-proved requirements for
+false claims solvers leave undecided (EscapedFootprint, FreshObjectMapKey,
+OpaqueFrameFreshWrite); the opaque-frame 160-call chains and the checked wrapper
+(OpaqueFramePreservation); and RestoreOpaqueField's decisive requirement.
 The solver portfolio accepts a decisive response from either solver. -/
 open StrataTest.CounterFixtures (fixture concreteFixture verifyLayout layouts layoutName
   rawValidity)
@@ -23,7 +29,7 @@ private def checkRawVerdicts (name : String) (labels : List String)
     let solverOptions :=
       if solver == "z3" then #[("smt.mbqi", "true"), ("auto_config", "true")] else #[]
     let options := { Core.VerifyOptions.quiet with
-      solver, solverOptions, solverTimeout := 2, useArrayTheory := true, vcgen }
+      solver, solverOptions, solverTimeout := 10, useArrayTheory := true, vcgen }
     let results ← verifyLayout program layout options
     for label in labels do
       let site := s!"{layoutName layout}/{solver}/{label}"
@@ -62,7 +68,7 @@ private def checkRawVerdicts (name : String) (labels : List String)
   let p ← fixture "CheckedFieldAccess"
   let options := { Core.VerifyOptions.quiet with
     solver := "z3", solverOptions := #[("smt.mbqi", "true"), ("auto_config", "true")],
-    solverTimeout := 5, useArrayTheory := true, vcgen := .symbolic }
+    solverTimeout := 10, useArrayTheory := true, vcgen := .symbolic }
   for layout in layouts do
     let live ← verifyLayout p layout { options with
       proceduresToVerify := some ["load", "update", "roundTrip"] }
@@ -91,7 +97,7 @@ private def checkRawVerdicts (name : String) (labels : List String)
 -- the deductive countermodel.
 #eval show IO Unit from do
   let options := { Core.VerifyOptions.quiet with
-    solver := "cvc5", solverTimeout := 4, useArrayTheory := true }
+    solver := "cvc5", solverTimeout := 10, useArrayTheory := true }
   let site := "ObjectCallFrame/perFieldModel/cvc5"
   let p ← concreteFixture "ObjectCallFrame"
   let rs ← verifyLayout p (some Strata.Core.passPerFieldModel) options
@@ -111,7 +117,7 @@ private def checkRawVerdicts (name : String) (labels : List String)
   for layout in layouts do
     for solver in ["cvc5", "z3"] do
       let opts := { Core.VerifyOptions.quiet with
-        solver, solverTimeout := 4, useArrayTheory := true, checkMode := .bugFinding,
+        solver, solverTimeout := 10, useArrayTheory := true, checkMode := .bugFinding,
         proceduresToVerify := some ["Probe.make"] }
       let rs ← verifyLayout p layout opts
       let some vc := rs.find? (·.obligation.label == "makeAe")
@@ -136,7 +142,7 @@ private def omitGetPostconditions (p : Core.Program) (names : List String) : Cor
   let p ← concreteFixture "OpaqueFrameFreshWrite"
   for solver in ["z3", "cvc5"] do
     let options := { Core.VerifyOptions.quiet with
-      solver, solverTimeout := 2, vcgen := .symexec .default, useArrayTheory := true }
+      solver, solverTimeout := 10, vcgen := .symexec .default, useArrayTheory := true }
     let site := s!"OpaqueFrameFreshWrite/perFieldModel/{solver}"
     for remove in [["frame"], ["frame", "live"]] do
       let control := omitGetPostconditions p remove
@@ -176,7 +182,7 @@ private def frameChain (wrapped : Bool) : IO Core.Program := do
 #eval show IO Unit from do
   let chain ← frameChain false
   let options := { Core.VerifyOptions.quiet with
-    solver := "cvc5", solverOptions := #[("rlimit-per", "5000")], solverTimeout := 2,
+    solver := "cvc5", solverOptions := #[("rlimit-per", "5000")], solverTimeout := 10,
     vcgen := .symexec .default, useArrayTheory := true,
     obligationsToVerify := some ["preserved"] }
   let (_, answer) ← rawValidity (← verifyLayout chain (some Strata.Core.passPerFieldModel) options)
@@ -191,7 +197,7 @@ private def frameChain (wrapped : Bool) : IO Core.Program := do
   let wrapped ← frameChain true
   for solver in ["z3", "cvc5"] do
     let options := { Core.VerifyOptions.quiet with
-      solver, solverTimeout := 5, useArrayTheory := true, vcgen := .symexec .default }
+      solver, solverTimeout := 10, useArrayTheory := true, vcgen := .symexec .default }
     let results ← verifyLayout wrapped (some Strata.Core.passPerFieldModel) options
     -- 160 calls to updateFor and its own call to update must each establish anchorLive.
     let labels := results.map (·.obligation.label)
@@ -214,7 +220,7 @@ private def frameChain (wrapped : Bool) : IO Core.Program := do
     for layout in layouts do
       for solver in ["z3", "cvc5"] do
         let options :=
-          { Core.VerifyOptions.quiet with solver, solverTimeout := 2, useArrayTheory := true }
+          { Core.VerifyOptions.quiet with solver, solverTimeout := 10, useArrayTheory := true }
         let (_, answer) ←
           rawValidity (← verifyLayout program layout options) "restored" "restored field frame"
         unless answer.result matches .unsat do

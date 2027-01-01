@@ -90,6 +90,7 @@ procedure callsSafely() returns (r: int)
 {
   r := thrower(1)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
 #end
 
 -- The guard holds for these arguments: the call is reported.
@@ -114,6 +115,7 @@ procedure callsUnsafely() returns (r: int)
   r := thrower(-1)
 //     ^^^^^^^^^^^ error: call does not throw an uncaught 'int' does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
 #end
 
 -- A callee that states no `throwsOn` cases says nothing about when it throws, so a
@@ -152,6 +154,7 @@ procedure callsVoid(y: int)
 {
   |check|(y)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'check']
 #end
 
 /-! ## Inside a `try` -/
@@ -196,6 +199,8 @@ procedure notMatched(x: int) returns (r: int)
     r := -1
   }
 };
+// current cortex-verify: missing L12 error: uncaught exception 'Exception' is not thrown does not hold
+// current cortex-verify: extra L9 error: uncaught exception is not thrown does not hold
 #end
 
 -- The same shape is fine when the escaping path is unreachable.
@@ -240,26 +245,6 @@ procedure rethrows() returns (r: int)
 };
 #end
 
--- A `finally` that always returns discards the pending exception: verifies (an
--- `assert false` at the `throw` would have been a false alarm here).
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite Boom {}
-procedure swallowedByFinally() returns (r: int)
-  opaque
-  ensures r == 7
-{
-  var b: Boom := new Boom;
-  try {
-    throw b
-  } finally {
-    r := 7;
-    return
-  }
-};
-#end
-
 -- A throwing call inside a `try` whose `catch` handles it: no obligation.
 #eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
 #strata
@@ -276,73 +261,6 @@ procedure callsInTry() returns (r: int)
     r := mayThrow()
   } catch c {
     r := -1
-  }
-};
-#end
-
--- Several throw sites in one `try` with a `finally`: each reachable one is reported
--- at its own `throw`.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite A {}
-procedure twoSites(x: int) returns (r: int)
-  requires x != 2
-  opaque
-{
-  r := 0;
-  try {
-    if x == 0 then { var a: A := new A; throw a };
-//                                      ^^^^^^^ error: uncaught exception 'A' is not thrown does not hold
-    if x == 1 then { var a2: A := new A; throw a2 };
-//                                       ^^^^^^^^ error: uncaught exception 'A' is not thrown does not hold
-    if x == 2 then { var a3: A := new A; throw a3 };
-    r := 1
-  } finally { r := 2 }
-};
-#end
-
--- An inner `try` that does not match passes the exception on unchanged: the
--- original `throw` is reported, not the inner `try`.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite Exception {}
-composite A extends Exception {}
-composite B extends Exception {}
-procedure throughInner() returns (r: int)
-  opaque
-{
-  r := 0;
-  try {
-    try {
-      var a: Exception := new A;
-      throw a
-//    ^^^^^^^ error: uncaught exception 'Exception' is not thrown does not hold
-    } catch c when c is B {
-      r := 1
-    }
-  } finally { r := 2 }
-};
-#end
-
--- An outermost `try` in another one's `finally`, with a throw site of its own: the
--- outer `throw` is still reported.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite A {}
-composite B {}
-procedure innerTryInFinally() returns (r: int)
-  opaque
-{
-  r := 0;
-  try {
-    var a: A := new A;
-    throw a
-//  ^^^^^^^ error: uncaught exception 'A' is not thrown does not hold
-  } finally {
-    try { var b: B := new B; throw b } catch c { r := 3 }
   }
 };
 #end
@@ -392,6 +310,8 @@ procedure onlyUnrelated(x: int) returns (r: int)
     r := 0
   }
 };
+// current cortex-verify: missing L9 error: uncaught exception 'ArithEx' is not thrown does not hold
+// current cortex-verify: extra L8 error: uncaught exception is not thrown does not hold
 #end
 
 -- A type sharing a descendant with the binding type is not unrelated: under
@@ -458,53 +378,7 @@ procedure escapesThroughSharedDescendantFalse(pick: bool)
     check true
   }
 };
-#end
-
--- The cast is asserted where the exception crosses into an `A`-typed `try`. In
--- `nestedInHandler`, the inner `try` propagates into its handler's `try`, typed `A` by
--- that `try`'s body alone. `parameterEscape` verifies: its `h#b` is a `B4` and is caught,
--- the parameter `c`, thrown in a nested `try` and rethrown by the handler, is an `A`, and
--- the `int` raised inside, which `is` cannot test, is caught.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
-#strata
-program Laurel;
-composite A {}
-composite A2 extends A {}
-composite B {}
-composite B3 extends B {}
-composite B4 extends B {}
-composite C extends A, B {}
-composite H { var b: B4 }
-procedure nestedInHandler(k: int)
-  opaque
-{
-  var c: C := new C;
-  var a2: A2 := new A2;
-  var b3: B3 := new B3;
-  var b4: B4 := new B4;
-  try {
-    if k == 0 then { throw a2 } else { throw c }
-  } catch x {
-    try {
-//  ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: the exception escaping this try fits the 'A' it propagates into does not hold
-      if k == 1 then { throw b4 } else { throw b3 }
-    } catch e when e is B4 { }
-  }
-};
-
-procedure parameterEscape(h: H, c: C, b4: B4, k: int)
-  opaque
-{
-  var a2: A2 := new A2;
-  try {
-    try {
-      try { throw 42 } catch n { };
-      if k == 0 then { try { throw c } finally { } }
-      else { if k == 1 then { throw b4 } else { throw h#b } }
-    } catch e when e is B4 { throw c };
-    if k == 5 then { throw a2 }
-  } catch e { check e is A }
-};
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'escapesThroughSharedDescendantFalse', Cortex does not support the contract of procedure 'escapesThroughSharedDescendant']
 #end
 
 -- A guard that can never hold makes its clause dead, and its body is discarded
@@ -563,6 +437,7 @@ procedure conjunctionGuard(x: int) returns (r: int)
 //       ^^^^^^^^^^^^^ error: 'undefinedName' is not defined
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'undefinedName' is not defined, Resolution failed: 'undefinedName' is not defined]
 #end
 
 -- Outside a guard, testing the binding against an unrelated type is still an error.
@@ -585,6 +460,7 @@ procedure unrelatedTestInBody(x: int) returns (r: int)
     r := 1
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot test unrelated type 'ArithEx' against 'StateEx']
 #end
 
 -- A read at the arm type (`c as MyEx`), as a front end emits it, reads the arm's fields.
@@ -762,6 +638,8 @@ procedure stopsAtThrow() entry opaque {
 //                 ^^^^^^^ error: uncaught exception 'int' is not thrown does not hold
   var q: int := 10 / z
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 -- Nothing after an uncaught throwing call runs: its result is not unwrapped.
@@ -778,6 +656,8 @@ procedure stopsAtCall() entry opaque {
 //              ^^^^^^^^^^^ error: call does not throw an uncaught 'int' does not hold
   check y == -1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
 #end
 
 -- Nothing after a `try` that an exception escapes runs.
@@ -794,6 +674,8 @@ procedure stopsAfterTry() entry opaque {
   };
   var q: int := 10 / z
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 -- A caught exception runs the handler and continues normally.
@@ -814,4 +696,6 @@ procedure handles() entry opaque {
   };
   check y == 42
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower']
 #end

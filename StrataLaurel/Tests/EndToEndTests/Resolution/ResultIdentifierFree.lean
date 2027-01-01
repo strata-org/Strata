@@ -111,5 +111,7 @@ procedure clash(result: int, result: bool): int
 {
   return 0
 };
+// current cortex-resolve: missing L2 error: Duplicate definition 'result' is already defined in this scope
+// current cortex-resolve: extra L1 error: procedure clash: variable result is declared with the types int and bool
 #end
 

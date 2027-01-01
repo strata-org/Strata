@@ -101,6 +101,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'div']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'div']
 #end
 
 -- Negative: the case declares a throw when `b == 0`, but the body never throws,
@@ -122,6 +124,7 @@ procedure divBad(a: int, b: int)
 {
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'divBad']
 #end
 
 -- Caller-side use: from an opaque (bodiless) procedure's behavior case, the
@@ -153,6 +156,7 @@ procedure caller()
     out := 99
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'mustThrow']
 #end
 
 /-! ## Exhaustiveness over the cases
@@ -229,6 +233,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'oneCase']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'oneCase']
 #end
 
 -- Negative: a second throwing path that no guard covers. Before the exhaustiveness
@@ -265,6 +271,7 @@ procedure missedCase(c: Cell, logCell: Cell, fail: bool)
   c#value := 42;
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'missedCase']
 #end
 
 -- The fix is to state the missing case.
@@ -324,6 +331,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'bothCases']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'bothCases']
 #end
 
 -- `throwsOn false` states that the procedure never throws. Verifies here, because it
@@ -351,6 +360,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'neverThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'neverThrows']
 #end
 
 -- ...and fails when it does throw, since no guard can cover that path.
@@ -373,6 +384,7 @@ procedure claimsNeverThrows(x: int)
   };
   r := x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'claimsNeverThrows']
 #end
 
 -- Stating no case at all leaves the throwing paths unconstrained rather than ruled
@@ -439,6 +451,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'alwaysThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'alwaysThrows']
 #end
 
 -- Negative: the case claims the escaping value is `Other`, but `wrongThrownType`
@@ -464,6 +478,7 @@ procedure wrongThrownType()
   var x: Err := new Err;
   throw x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'wrongThrownType']
 #end
 /-! ## A per-type case dereferencing a composite parameter
 
@@ -538,6 +553,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'value']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'value']
 #end
 
 -- Negative: a wrong case postcondition — claiming `IndexError` implies the index
@@ -569,6 +586,7 @@ procedure valueBad(a: IntArray, elems: TotalMap int int, i: int, alen: int)
   };
   r := select(elems, i)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'valueBad']
 #end
 /-! ## A case postcondition dereferencing the thrown value
 
@@ -626,6 +644,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'value']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'value']
 #end
 
 -- Negative: the case claims the recorded index is *in* bounds, which
@@ -655,6 +675,7 @@ procedure valueBadContract(a: TotalMap int int, alen: int, i: int)
   };
   r := select(a, i)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'valueBadContract']
 #end
 
 /-! ## Constraining the thrown value by type
@@ -706,6 +727,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'multiThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'multiThrows']
 #end
 
 -- Per-type claims inside one case. The `ensures` clauses of a case conjoin, so each
@@ -754,6 +777,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'perTypeClaims']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'perTypeClaims']
 #end
 
 -- Deeper hierarchy: a tighter `throws` type (an intermediate ancestor).
@@ -782,6 +807,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'tighterThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'tighterThrows']
 #end
 
 /-! ## Per-case `modifies`
@@ -850,6 +877,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork']
 #end
 
 -- Negative: on the throwing path this modifies `c`, but the case's frame claims
@@ -877,6 +906,7 @@ procedure doWorkBad(c: Cell, logCell: Cell)
   var e: Err := new Err;
   throw e
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWorkBad']
 #end
 
 -- Field-granular exceptional frame: `modifies logCell#value` inside a case frames
@@ -930,6 +960,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'fieldGranularThrowFrame']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'fieldGranularThrowFrame']
 #end
 
 -- Negative for the same shape: the throwing path writes `logCell#other`, which
@@ -956,6 +988,7 @@ procedure fieldGranularThrowFrameBad(logCell: Cell)
   var e: Err := new Err;
   throw e
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'fieldGranularThrowFrameBad']
 #end
 
 /-! ### What stating a case buys the caller
@@ -1021,6 +1054,8 @@ procedure runAll() entry
   l#value := 0;
   var o: int := handlerIsDead(c, l)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWorkGuarded']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWorkGuarded']
 #end
 
 -- Stating no case at all leaves the throwing path undescribed: only the
@@ -1071,6 +1106,9 @@ procedure handlerNotDead(c: Cell, l: Cell)
 //  ^^^^^^^^^^^ error: assertion does not hold
   }
 };
+// current cortex-verify: missing L21 error: modifies clause does not hold
+// current cortex-verify: missing L31 error: assertion does not hold
+// current cortex-verify: extra L31 error: assertion could not be proved
 #end
 
 /-! ## What a caller learns from the cases
@@ -1117,6 +1155,7 @@ procedure caller(id: int) returns (out: int)
     out := -1
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'fetch']
 #end
 
 -- Forwards direction: the case's guard *forces* the throw for that input, so the
@@ -1145,6 +1184,7 @@ procedure callerKnowsItThrows() returns (out: int)
     out := 99
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'fetchStrict']
 #end
 
 /-! ## What a caller learns from the case frames
@@ -1218,6 +1258,8 @@ procedure runAll() entry
 {
   var o: int := callerAfterCatch()
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork']
 #end
 
 -- Fell through normally: the normal frame covers only `c`, so `logCell` is unchanged
@@ -1271,6 +1313,8 @@ procedure runAll() entry
 {
   var o: int := callerNormalPath()
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork2']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'doWork2']
 #end
 
 /-! ### Per-case frames are separate, not unioned
@@ -1312,6 +1356,7 @@ procedure loadCrossed(c: Cell, parseLog: Cell, ioLog: Cell, mode: int)
   c#value := 0;
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'loadCrossed']
 #end
 
 /-! ## A case's `ensures` accepts a `summary`
@@ -1344,4 +1389,5 @@ procedure summarisedCase(b: int)
   };
   r := b
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'summarisedCase']
 #end

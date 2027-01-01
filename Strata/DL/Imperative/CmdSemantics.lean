@@ -314,13 +314,15 @@ inductive InitStates {P : PureExpr} :
     HasVal.valueOfTy f previous ty ∧
     HasVal.valueOfTy f v ty
 
-/-- The event trace emitted by a base command at its input snapshot. Assertions,
-check-only assertions, assumptions, and covers emit their captured condition; all other
-commands are silent. -/
+/-- The event trace emitted by a base command at its input snapshot. An assertion emits its
+captured condition as a check and then as an assumption: it is checked, then assumed by what
+follows it. Check-only assertions, assumptions, and covers emit their captured condition once;
+all other commands are silent. -/
 @[expose] def Cmd.emittedEvents :
     Cmd P → P.Factory → SemanticStore P → Trace P
   | .assert label expr metadata, f, σ =>
-      [.assert { factory := f, store := σ, label, expr, metadata }]
+      [.check { factory := f, store := σ, label, expr, metadata },
+       .assume { factory := f, store := σ, label, expr, metadata }]
   | .check label expr metadata, f, σ =>
       [.check { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ =>
@@ -328,6 +330,13 @@ commands are silent. -/
   | .cover label expr metadata, f, σ =>
       [.cover { factory := f, store := σ, label, expr, metadata }]
   | .init .., _, _ | .set .., _, _ => []
+
+/-- The events `post` are what the step emitting the last of the events `evs` emits after it,
+when a run stops inside that step: nothing, or, after the check of an assertion, the assumption
+of the same condition (an assertion emits its check and then that assumption,
+`Cmd.emittedEvents`). -/
+@[expose] def AfterLast {Q : PureExpr} (evs post : Trace Q) : Prop :=
+  post = [] ∨ ∃ a, evs.getLast? = some (.check a) ∧ post = [.assume a]
 
 /-- Event-producing semantics of the base commands over an abstract state `S`.
 
@@ -380,10 +389,12 @@ inductive EvalCmdStateE [HasFvar P] [HasBool P] {S : Type _} (store : S → Sema
     WellFormedSemanticEvalVar (P := P) f →
     EvalCmdStateE store eval Init Update f σ (.set (P.ofIdent x) .nondet md) σ' []
 
-  /-- Preserve the state and emit the captured assertion condition. -/
+  /-- Preserve the state and emit the captured assertion condition as a check, then as an
+  assumption. -/
   | eval_assert :
     EvalCmdStateE store eval Init Update f σ (.assert label e md) σ
-      [.assert { factory := f, store := store σ, label := label, expr := e, metadata := md }]
+      [.check { factory := f, store := store σ, label := label, expr := e, metadata := md },
+       .assume { factory := f, store := store σ, label := label, expr := e, metadata := md }]
 
   /-- Preserve the state and emit the captured check-only assertion condition. -/
   | eval_check :
@@ -513,12 +524,14 @@ abbrev EvalCmdE.eval_set_nondet {P : PureExpr} [HasFvar P] [HasBool P] {σ : Sem
     EvalCmdE P f σ (.set (P.ofIdent x) .nondet md) σ' [] :=
   EvalCmdStateE.eval_set_nondet (store := fun σ => σ)
 
-/-- Preserve the store and emit the captured assertion condition. -/
+/-- Preserve the store and emit the captured assertion condition as a check, then as an
+assumption. -/
 @[match_pattern]
 abbrev EvalCmdE.eval_assert {P : PureExpr} [HasFvar P] [HasBool P] {f : P.Factory}
     {σ : SemanticStore P} {label : String} {e : P.Expr} {md : MetaData P} :
     EvalCmdE P f σ (.assert label e md) σ
-      [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
+      [.check { factory := f, store := σ, label := label, expr := e, metadata := md },
+       .assume { factory := f, store := σ, label := label, expr := e, metadata := md }] :=
   EvalCmdStateE.eval_assert
 
 /-- Preserve the store and emit the captured check-only assertion condition. -/

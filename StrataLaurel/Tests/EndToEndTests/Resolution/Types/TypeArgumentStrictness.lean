@@ -50,6 +50,8 @@ procedure concreteMapMismatch()
 //        ^^ error: expected 'TotalMap int bool', got 'TotalMap int int'
   check 1 == 1
 };
+// current cortex-resolve: missing L8 error: expected 'TotalMap int bool', got 'TotalMap int int'
+// current cortex-resolve: extra L1 error: procedure concreteMapMismatch: expression mm has type (Map int int), expected (Map int bool): Impossible to unify (Map int bool) with (Map int int). First mismatch: bool with int.
 #end
 
 /-! ## An explicit `new C<τ…>` must supply the declared number of arguments
@@ -74,6 +76,13 @@ procedure newWrongArity()
   b#val := 7;
   check b#val == 7
 };
+// current cortex-resolve: missing L8 error: 'Box' expects 1 type argument(s) but 2 were provided
+// current cortex-resolve: missing L8 error: 'Box' expects 1 type argument(s) but 2 were provided
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L8 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## Two instantiations of a generic datatype are distinct sorts
@@ -96,6 +105,8 @@ procedure crossInstantiationAssignment()
 //                    ^^ error: expected 'Bx<bool>', got 'Bx<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L8 error: expected 'Bx<bool>', got 'Bx<int>'
+// current cortex-resolve: extra L1 error: procedure crossInstantiationAssignment: expression bi has type (Bx int), expected (Bx bool): Impossible to unify (Bx int) with (Bx bool). First mismatch: int with bool.
 #end
 
 /-! ## Unfolding an alias does not widen the base-name comparison
@@ -120,4 +131,6 @@ procedure aliasUnfoldDoesNotWiden()
 //                   ^^^^^^^^^^ error: expected 'Foo<int>', got 'Other<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L9 error: expected 'Foo<int>', got 'Other<int>'
+// current cortex-resolve: extra L1 error: procedure aliasUnfoldDoesNotWiden: expression MkOther(5) has type (Other int), expected (Bx int): Impossible to unify (Other int) with (Bx int).
 #end

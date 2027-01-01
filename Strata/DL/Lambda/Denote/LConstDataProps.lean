@@ -43,11 +43,6 @@ theorem LFuncG.EvalKeepsCtorsIn.of_none {f : LFunc T} (h : f.concreteEval = none
 
 /-! ### Sorts of signatures -/
 
-/-- The types naming a list of sorts denote those sorts under every type-variable valuation. -/
-private theorem map_toMonoTy_substTyVars (vt : TyVarVal) (as : List LSort) :
-    (as.map (·.toMonoTy)).map (LMonoTy.substTyVars vt) = as := by
-  induction as <;> simp_all [LSort.toMonoTy_substTyVars]
-
 /-- The type naming a function sort is the iterated arrow of the types naming its sorts. -/
 private theorem LSort.toMonoTy_mkArrow (r : LSort) :
     ∀ as : List LSort, (LSort.mkArrow r as).toMonoTy = LMonoTy.mkArrow' r.toMonoTy (as.map (·.toMonoTy))
@@ -351,21 +346,18 @@ theorem LExpr.toConst?_sound [Inhabited T.IDMeta] {F : Factory T} {e : LExprM T}
 
 /-! ### Equality of constants knowing the constructors -/
 
-/-- A ground constructor (`FactoryG.isGroundConstr`) is a constructor function of the factory
-    with that name and signature. -/
+/-- A ground constructor (`FactoryG.isGroundConstr`) at the sort `s` is a constructor function
+    of the factory with that name whose signature, under the valuation sending every type
+    variable to `s.paramSort`, is that signature. -/
 private theorem FactoryG.isGroundConstr_some {F : Factory T} {n : String} {as : List LSort}
     {s : LSort} (h : F.isGroundConstr n as s = true) :
-    ∃ f ∈ F.toArray, f.name.name = n ∧ f.isConstr = true ∧ f.output = s.toMonoTy ∧
-      f.inputs.values = as.map (·.toMonoTy) := by
+    ∃ f ∈ F.toArray, f.name.name = n ∧ f.isConstr = true ∧
+      LMonoTy.substTyVars (fun _ => s.paramSort) f.output = s ∧
+      f.inputs.values.map (LMonoTy.substTyVars fun _ => s.paramSort) = as := by
   obtain ⟨f, hf, hc, ho, hi⟩ := FactoryG.exists_of_isGroundConstr h
   obtain ⟨hm, hn⟩ := FactoryG.getElem?_eq_some_iff'.mp hf
+  rw [LMonoTy.sortAt_eq_substTyVars] at ho hi
   exact ⟨f, hm, hn, hc, ho, hi⟩
-
-/-- The sorts of a function with a ground signature, under any type-variable valuation. -/
-private theorem ground_sorts (vt : TyVarVal) {f : LFunc T} {as : List LSort} {s : LSort}
-    (ho : f.output = s.toMonoTy) (hi : f.inputs.values = as.map (·.toMonoTy)) :
-    LMonoTy.substTyVars vt f.output = s ∧ f.inputs.values.map (LMonoTy.substTyVars vt) = as := by
-  rw [ho, hi, LSort.toMonoTy_substTyVars, map_toMonoTy_substTyVars]; exact ⟨rfl, rfl⟩
 
 /-- Two different ground constructors of one sort give different values. -/
 private theorem constr_disjoint_ground {tc : TyConstrInterp} {op : OpInterp tc} {F : Factory T}
@@ -374,11 +366,9 @@ private theorem constr_disjoint_ground {tc : TyConstrInterp} {op : OpInterp tc} 
     (hn : n₁ ≠ n₂) (v₁ : HList (SortDenote tc) as₁) (v₂ : HList (SortDenote tc) as₂) :
     SortDenote.applyArgs tc (op n₁ (LSort.mkArrow s as₁)) v₁ ≠
       SortDenote.applyArgs tc (op n₂ (LSort.mkArrow s as₂)) v₂ := by
-  obtain ⟨f₁, hm₁, rfl, hc₁, ho₁, hi₁⟩ := FactoryG.isGroundConstr_some h₁
-  obtain ⟨f₂, hm₂, rfl, hc₂, ho₂, hi₂⟩ := FactoryG.isGroundConstr_some h₂
-  have hd := hF.constr_disjoint f₁ f₂ hm₁ hm₂ hc₁ hc₂ hn (fun _ => .bool)
-  obtain ⟨hs₁, ha₁⟩ := ground_sorts (fun _ => .bool) ho₁ hi₁
-  obtain ⟨hs₂, ha₂⟩ := ground_sorts (fun _ => .bool) ho₂ hi₂
+  obtain ⟨f₁, hm₁, rfl, hc₁, hs₁, ha₁⟩ := FactoryG.isGroundConstr_some h₁
+  obtain ⟨f₂, hm₂, rfl, hc₂, hs₂, ha₂⟩ := FactoryG.isGroundConstr_some h₂
+  have hd := hF.constr_disjoint f₁ f₂ hm₁ hm₂ hc₁ hc₂ hn (fun _ => s.paramSort)
   simp only at hd
   revert hd
   rw [hs₁, ha₁, hs₂, ha₂]
@@ -390,9 +380,8 @@ private theorem constr_injective_ground {tc : TyConstrInterp} {op : OpInterp tc}
     (h : F.isGroundConstr n as s = true) (v₁ v₂ : HList (SortDenote tc) as) :
     SortDenote.applyArgs tc (op n (LSort.mkArrow s as)) v₁ =
       SortDenote.applyArgs tc (op n (LSort.mkArrow s as)) v₂ → v₁ = v₂ := by
-  obtain ⟨f, hm, rfl, hc, ho, hi⟩ := FactoryG.isGroundConstr_some h
-  have hd := hF.constr_injective f hm hc (fun _ => .bool)
-  obtain ⟨hs, ha⟩ := ground_sorts (fun _ => .bool) ho hi
+  obtain ⟨f, hm, rfl, hc, hs, ha⟩ := FactoryG.isGroundConstr_some h
+  have hd := hF.constr_injective f hm hc (fun _ => s.paramSort)
   simp only at hd
   revert hd
   rw [hs, ha]
@@ -419,24 +408,14 @@ private theorem LConst.eql_sound {tc : TyConstrInterp} {op : OpInterp tc} {c₁ 
         nofun⟩
     · cases h
 
-/-- Lists of sorts named by the same types are equal. -/
-private theorem map_toMonoTy_injective : ∀ {as₁ as₂ : List LSort},
-    as₁.map (·.toMonoTy) = as₂.map (·.toMonoTy) → as₁ = as₂
-  | [], [], _ => rfl
-  | _ :: _, _ :: _, h => by
-    simp only [List.map_cons, List.cons.injEq] at h
-    rw [LSort.toMonoTy_injective h.1, map_toMonoTy_injective h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp at h
-
-/-- The ground constructors of one name have one signature. -/
+/-- The ground constructors of one name at one sort have one signature. -/
 private theorem FactoryG.isGroundConstr_unique {F : Factory T} {n : String}
-    {as₁ as₂ : List LSort} {s₁ s₂ : LSort} (h₁ : F.isGroundConstr n as₁ s₁ = true)
-    (h₂ : F.isGroundConstr n as₂ s₂ = true) : as₁ = as₂ := by
-  obtain ⟨f₁, hm₁, hn₁, -, -, hi₁⟩ := FactoryG.isGroundConstr_some h₁
-  obtain ⟨f₂, hm₂, hn₂, -, -, hi₂⟩ := FactoryG.isGroundConstr_some h₂
-  obtain rfl : f₁ = f₂ := Option.some.inj ((FactoryG.getElem?_eq_some_iff'.mpr ⟨hm₁, hn₁⟩).symm.trans
-    (FactoryG.getElem?_eq_some_iff'.mpr ⟨hm₂, hn₂⟩))
-  exact map_toMonoTy_injective (hi₁.symm.trans hi₂)
+    {as₁ as₂ : List LSort} {s : LSort} (h₁ : F.isGroundConstr n as₁ s = true)
+    (h₂ : F.isGroundConstr n as₂ s = true) : as₁ = as₂ := by
+  obtain ⟨f₁, hm₁, -, -, hi₁⟩ := FactoryG.exists_of_isGroundConstr h₁
+  obtain ⟨f₂, hm₂, -, -, hi₂⟩ := FactoryG.exists_of_isGroundConstr h₂
+  cases hm₁.symm.trans hm₂
+  exact hi₁.symm.trans hi₂
 
 mutual
 /-- **The factory-aware equality of constants is sound.** In an interpretation whose constructors

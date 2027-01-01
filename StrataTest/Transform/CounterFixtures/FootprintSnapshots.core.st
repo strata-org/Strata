@@ -1,35 +1,40 @@
 program Core;
+
+// Verified design choice: a client may build, save, pass and compare individual footprint
+// values. The labels are pinned in QuantifiedFootprint.lean (two monolithic unknowns
+// tolerated).
 const Blue : Tag;
 const Red : Tag;
+const Cell.val : Field int;
 function keepMask(A : Locs) : Locs { A }
 
-procedure compareLocalMask(inout h : Heap, A : Locs, field : FieldId)
+procedure compareLocalMask(inout h : Heap, A : Locs)
 spec {
-  requires [sameColumn]: A == Locs.unallocatedAt(h,field);
+  requires [sameColumn]: A == Locs.unallocatedAt(h,Field.id(Cell.val));
 }
 {
   // Ref.null is always unallocated, so this is also true when there are no allocated objects.
-  check [nullAtField]: Locs.mem(A,Ref.null,field);
+  check [nullAtField]: Locs.mem(A,Ref.null,Field.id(Cell.val));
 };
 
-procedure readEscaped(inout h : Heap, field : FieldId) {
+procedure readEscaped(inout h : Heap) {
   var r : Ref;
-  var before : Locs := Locs.unallocatedAt(h,field);
-  check [escapedNull]: Locs.mem(keepMask(Locs.unallocatedAt(h,field)),Ref.null,field);
+  var before : Locs := Locs.unallocatedAt(h,Field.id(Cell.val));
+  check [escapedNull]: Locs.mem(keepMask(Locs.unallocatedAt(h,Field.id(Cell.val))),Ref.null,Field.id(Cell.val));
   call Heap.new(inout h,Blue,out r);
-  check [wasDead]: Locs.mem(before,r,field);
-  check [nowLive]: !Locs.mem(Locs.unallocatedAt(h,field),r,field);
-  check [intermediateNull]: Locs.mem(keepMask(Locs.unallocatedAt(h,field)),Ref.null,field);
+  check [wasDead]: Locs.mem(before,r,Field.id(Cell.val));
+  check [nowLive]: !Locs.mem(Locs.unallocatedAt(h,Field.id(Cell.val)),r,Field.id(Cell.val));
+  check [intermediateNull]: Locs.mem(keepMask(Locs.unallocatedAt(h,Field.id(Cell.val))),Ref.null,Field.id(Cell.val));
   call Heap.new(inout h,Red,out r);
 };
 
-function fieldMask(h : Heap, field : FieldId) : Locs { Locs.unallocatedAt(h,field) }
-function wrappedMask(h : Heap, field : FieldId) : Locs { fieldMask(h,field) }
+function fieldMask(h : Heap) : Locs { Locs.unallocatedAt(h,Field.id(Cell.val)) }
+function wrappedMask(h : Heap) : Locs { fieldMask(h) }
 
-procedure readLoop(inout h : Heap, field : FieldId, repeat : bool, out r : Ref) {
+procedure readLoop(inout h : Heap, repeat : bool, out r : Ref) {
   while (repeat) {
-    check [structuredHead]: Locs.mem(wrappedMask(h,field),Ref.null,field);
+    check [structuredHead]: Locs.mem(wrappedMask(h),Ref.null,Field.id(Cell.val));
     call Heap.new(inout h,Blue,out r);
   }
-  check [structuredExit]: Locs.mem(wrappedMask(h,field),Ref.null,field);
+  check [structuredExit]: Locs.mem(wrappedMask(h),Ref.null,Field.id(Cell.val));
 };

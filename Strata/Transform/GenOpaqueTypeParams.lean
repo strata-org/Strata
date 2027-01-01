@@ -228,6 +228,9 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "genOpaqueTypeParams" (maintainsIdentPrefixes := true)
     (requires := factSet![.noCalls, .typeAnnotated])
     (establishes := factSet![.noPolymorphicProcedures, .noPolymorphicLemmas])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it substitutes types
+    -- only. Proved outside the contract (`genOpaqueTypeParams_keeps_noAsserts`,
+    -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
@@ -235,7 +238,7 @@ def genOpaqueTypeParamsPipelinePhase : PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles, .opsResolved, .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     -- Its opaque types avoid the program's names with their prefixes only when the program may
     -- use them. They are top-level declarations, and a prefix is recorded only when
     -- one is declared with it, so that running the phase again does not warn.

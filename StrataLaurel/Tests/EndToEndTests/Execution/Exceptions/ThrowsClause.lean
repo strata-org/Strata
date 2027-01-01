@@ -263,6 +263,7 @@ procedure catchesTransparent(x: int) returns (out: int)
     out := -1
   }
 };
+// current cortex-verify: missing L3 error: transparent procedure 'thrower' cannot declare `throws`: a transparent body is translated to a function, and throwing is not expressible as an expression. Mark it `opaque`.
 #end
 
 -- The same rejection without a `throws` clause: an inline `try`/`catch` whose body
@@ -284,6 +285,7 @@ procedure inlineTryCatchNoThrows(x: int): int {
   catch e when e is Err { return 0 - 1 };
   return x
 };
+// current cortex-verify: missing L3 error: transparent procedure 'inlineTryCatchNoThrows' cannot `throw`: a transparent body is translated to a function, and throwing is not expressible as an expression. Mark it `opaque`.
 #end
 
 /-! ## `requires` on a throwing procedure
@@ -460,6 +462,8 @@ procedure runAll() entry
     check true
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'shortFormOrThrows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'shortFormOrThrows']
 #end
 
 -- The explicit form with the output named `$result` by hand: the same program as far
@@ -520,6 +524,7 @@ procedure quantifierBindsResult(x: int)
     throw er
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [bound variable name '$result' may not start with '$': that namespace is reserved for compiler-generated names]
 #end
 
 /-! ## The carrier is referenced, never recognized
@@ -570,6 +575,7 @@ procedure runAll() entry
   var c: Cell := new Cell;
   var r: Result<int, bool> := baitForCarrierInference(c)
 };
+// current cortex-interpret: fails 'runAll': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 -- Control: the identical procedure with an ordinary output name and type. Pinning
@@ -609,6 +615,7 @@ procedure main() entry opaque modifies * {
   try { f() } catch e { check e#code == 5; handled := true };
   check handled
 };
+// current cortex-interpret: fails 'main': an assertion could not be evaluated (diagnostics: [])
 #end
 
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true } <|
@@ -621,4 +628,6 @@ procedure main() entry opaque modifies * {
   try { f() } catch e { handled := true };
   check handled
 };
+// current cortex-interpret: fails 'main': type error: procedure f: expression Bad(3) has type E, expected $AnyComposite: Impossible to unify E with $AnyComposite. (diagnostics: [])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: GroundAnnots: the program does not type-check: procedure f: expression Bad(3) has type E, expected $AnyComposite: Impossible to unify E with $AnyComposite.
 #end

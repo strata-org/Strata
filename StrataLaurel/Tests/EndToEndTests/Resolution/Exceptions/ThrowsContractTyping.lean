@@ -61,6 +61,7 @@ procedure mightThrow2()
   var x: ArithError := new ArithError;
   throw x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'mightThrow2']
 #end
 
 -- Valid: a `throws` type is any composite from the front end's own hierarchy —
@@ -96,6 +97,7 @@ procedure badCaseEnsures()
 {
   check true
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'bool', got 'int']
 #end
 
 -- Ill-typed the other way: a case's *guard* is an int, not a bool.
@@ -114,6 +116,7 @@ procedure badThrowsOnGuard()
 {
   check true
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'bool', got 'int']
 #end
 
 -- A `throwsOn` case without a `throws` type is rejected: the procedure has no
@@ -141,6 +144,7 @@ procedure clausesWithoutThrows(c: Cell)
 {
   check true
 };
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` case describes the exceptional exit, so procedure 'clausesWithoutThrows' must declare a `throws` type; without one it has no exceptional exit and the case would be silently ignored, a `throwsOn` case describes the exceptional exit, so procedure 'clausesWithoutThrows' must declare a `throws` type; without one it has no exceptional exit and the case would be silently ignored]
 #end
 
 /-! ## Scope of the thrown-value binding
@@ -172,6 +176,7 @@ procedure bindingInRequires(x: int)
 {
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'e' is not defined]
 #end
 
 -- Nor in a case's guard, which is a pre-state predicate.
@@ -191,6 +196,7 @@ procedure bindingInGuard(x: int)
 {
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'e' is not defined]
 #end
 
 /-! ## A value output does not exist on the throwing path
@@ -218,4 +224,5 @@ procedure valueOutputInCase(x: int)
 {
   r := x
 };
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` case of procedure 'valueOutputInCase' refers to the value output 'r', which does not exist on the throwing path: a throwing procedure returns a single result whose exceptional arm carries only the thrown value]
 #end

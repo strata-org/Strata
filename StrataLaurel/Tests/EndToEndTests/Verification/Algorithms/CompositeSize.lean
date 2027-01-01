@@ -60,6 +60,7 @@ procedure addLeft(parent: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, s
   lf2 := l;
   sz2 := s
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -113,4 +114,5 @@ procedure addLeft(parent: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, s
   lf2 := l;
   sz2 := s
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position]
 #end

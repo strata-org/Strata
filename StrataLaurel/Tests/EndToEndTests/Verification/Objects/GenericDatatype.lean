@@ -183,6 +183,7 @@ procedure useConsume()
   var r: int := consume(Some(1));
   check r == r
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Negative: the mismatched type argument is caught at RESOLUTION. The polymorphic `value: T`
@@ -206,6 +207,7 @@ procedure mismatchedTypeArg()
 //                      ^^^^^^^^^^ error: expected 'Option<int>', got 'Option<bool>'
   check Option..isSome(a)
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'Option<int>', got 'Option<bool>']
 #end
 
 /-! ## Equality between whole datatype values

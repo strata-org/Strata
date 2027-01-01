@@ -19,4 +19,6 @@ procedure noSuchBlock()
     { goto elsewhere } here
 //    ^^^^^^^^^^^^^^ error: label 'elsewhere' is not in scope
 };
+// current cortex-resolve: missing L5 error: label 'elsewhere' is not in scope
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support a goto to the unknown label 'elsewhere'
 #end

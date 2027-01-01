@@ -50,6 +50,8 @@ procedure caller() returns (out: int)
 {
   out := bar(bar(5))
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 /- A postcondition may call another procedure. `safe` is an opaque procedure
@@ -74,4 +76,5 @@ procedure foo(x: int) returns (r: int)
 {
   r := x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'safe' in a contract has no pure form: its body is not a single returned expression]
 #end

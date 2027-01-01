@@ -61,17 +61,6 @@ private def symEvalResult (p : StrataDDM.SourcedProgram) : String :=
   | .ok _ => "ok"
   | .error e => toString e.message
 
-/-- The concrete interpreter's errors and assertion failures for `caller`. -/
-private def interpretResult (p : StrataDDM.SourcedProgram) : String :=
-  let prog := translate p
-  match Program.Procedure.find? prog ⟨"caller", ()⟩ with
-  | none => "no caller"
-  | some caller =>
-    match Core.Program.interpretEntries .execute prog [caller] 1000 with
-    | .error e => toString e.message
-    | .ok o => s!"errors={o.errors.toList.map fun (n, e) => s!"{n}: {Std.format e}"} \
-                  failures={o.diagnostics.size + o.unmapped.size}"
-
 /-- The verifier's program transforms under `options`: `ok`, or the located error
     and its category. -/
 private def pipelineResult (p : StrataDDM.SourcedProgram)
@@ -118,9 +107,9 @@ procedure caller() {
 #guard_msgs in
 #eval symEvalResult twoOuts
 
-/-- info: "errors=[caller: [ERROR] Ill-formed call: the call to two passes the variable x for more than one out parameter; the results of a call must be distinct variables] failures=0" -/
-#guard_msgs in
-#eval interpretResult twoOuts
+-- No concrete interpreter runs on `twoOuts`: it is ill-formed (the type check above rejects it),
+-- and an interpreter is run only on a program that passes the type check, so how one would
+-- behave on it is not a property to test.
 
 -- An `inout` argument counts as a result too.
 private def inoutAndOut :=
@@ -177,10 +166,6 @@ procedure caller() {
 #guard_msgs in
 #eval symEvalResult splitInout
 
-/-- info: "errors=[caller: [ERROR] Ill-formed call: the call to inc passes an input value for y, which is an inout parameter and must be passed as inout] failures=0" -/
-#guard_msgs in
-#eval interpretResult splitInout
-
 -- Passed as `inout`, the call is accepted, and call elimination snapshots `old y`
 -- from `a`.
 private def inoutArg :=
@@ -224,10 +209,6 @@ info: procedure caller ()
 /-- info: "ok" -/
 #guard_msgs in
 #eval typeCheckResult inoutArg
-
-/-- info: "errors=[] failures=0" -/
-#guard_msgs in
-#eval interpretResult inoutArg
 
 /-! ## The other conditions
 

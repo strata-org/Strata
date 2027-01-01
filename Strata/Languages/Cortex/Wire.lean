@@ -19,7 +19,8 @@ directly. Its Ion encoding is the one `getIonSerializer%` gives the Java side.
 Expressions name Core functions by their factory names (`Int.Add`,
 `Bool.And`, …) and the program's functions; Core's type checker resolves them.
 Types are primitives, the names of composites and constrained types the program
-declares, and the array types over them. Every local, a handler's binder
+declares, the array types over them, and the applications of a prelude's generic datatypes to
+them (`NullableRef<C>`). Every local, a handler's binder
 included, is declared by an `init` before it is assigned. A procedure or a
 composite may carry metadata entries: facts the frontend records for backends,
 which Cortex keeps but does not interpret.
@@ -45,6 +46,11 @@ inductive Ty where
   | named (name : String)
   /-- The type of the arrays whose elements have type `elem`. -/
   | array (elem : Ty)
+  /-- The type constructor `name` applied to `args`, `NullableRef<C>` for the Java prelude's
+  `NullableRef` at the class `C` (`app "NullableRef" [named "C"]`). Only a generic datatype of
+  a prelude has type arguments; `Program.toCortexWithPreludes` refuses any other application. A
+  constructor without arguments is written `named`. -/
+  | app (name : String) (args : List Ty)
   deriving Repr, Inhabited
 
 inductive Expr where
@@ -216,6 +222,9 @@ structure Procedure where
   /-- Whether the procedure models code that Strata does not see (`Cortex.Procedure.external`).
   A message without the field reads as `false`. -/
   external : Bool := false
+  /-- Whether `throws` is an inferred clause (`Cortex.Procedure.throwsInferred`). A message without
+  the field reads as `false`. -/
+  throwsInferred : Bool := false
   ensures : List Postcondition := []
   /-- The globals the procedure may write; every global when absent. -/
   modifies : Option (List String) := none
@@ -277,6 +286,7 @@ structure Program where
   arrayParents : List String := []
   deriving Repr, Inhabited
 
+mutual
 def Ty.toMono : Ty → LMonoTy
   | .int => .int
   | .bool => .bool
@@ -287,6 +297,13 @@ def Ty.toMono : Ty → LMonoTy
   | .bv w => .bitvec w
   | .named n => .tcons n []
   | .array elem => arrayTy elem.toMono
+  | .app n args => .tcons n (Ty.toMonoList args)
+
+/-- `Ty.toMono` on each type of a list. -/
+def Ty.toMonoList : List Ty → List LMonoTy
+  | [] => []
+  | t :: ts => t.toMono :: Ty.toMonoList ts
+end
 
 def Ty.toLTy (t : Ty) : LTy := .forAll [] t.toMono
 
@@ -582,7 +599,7 @@ has one"
     return ({ label := post.label, cond := ← post.cond.toCond, free := post.free,
               md := withSummary (mdOf post.source) post.summary } : Cortex.Postcondition)
   return { name := p.name, inputs := params p.inputs, outputs := params p.outputs, throws := p.throws,
-           body, md, requires, ensures, external := p.external,
+           throwsInferred := p.throwsInferred, body, md, requires, ensures, external := p.external,
            modifies := p.modifies.map (·.map ident) }
 
 def Program.checkCallArities (p : Program) : Except String Unit := do

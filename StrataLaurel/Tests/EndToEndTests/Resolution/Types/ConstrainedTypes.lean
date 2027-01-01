@@ -29,4 +29,6 @@ procedure callerGood()
   var x: int := goodFunc();
   check x >= 0
 };
+// current cortex-verify: missing L9 error: assertion does not hold
+// current cortex-verify: extra L9 error: assertion does not hold
 #end

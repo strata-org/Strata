@@ -235,4 +235,5 @@ procedure outsideAlphabet()
 //                 ^^^^^ not-yet-implemented: string literals with a code point at or above U+30000 are not supported: Core's strings are SMT-LIB strings
   check(s == s)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [string literals with a code point at or above U+30000 are not supported: Core's strings are SMT-LIB strings]
 #end

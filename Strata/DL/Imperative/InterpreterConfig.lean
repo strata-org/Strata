@@ -461,6 +461,15 @@ instance (c : IConfig P CmdT) : Decidable c.Done :=
   | .block _ fr inner => fr.Exact inner.lvl ∧ inner.Tracked
   | _ => True
 
+/-- Every frame on the configuration's spine records the names its block defined
+    (`ScopeFrame.defined`), as the frames the monadic interpreter opens do
+    (`ScopeFrame.opened`). -/
+@[expose] def IConfig.Opened : IConfig P CmdT → Prop
+  | .seq inner _ => inner.Opened
+  | .seqs inner _ => inner.Opened
+  | .block _ fr inner => fr.defined.isSome = true ∧ inner.Opened
+  | _ => True
+
 /-! ## Denotation of a semantic configuration -/
 
 /-- The interpreter configuration `c` denotes the semantic configuration `d` under `F`: `c`'s

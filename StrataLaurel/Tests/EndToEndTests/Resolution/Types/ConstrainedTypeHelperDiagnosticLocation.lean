@@ -29,6 +29,7 @@ program Laurel;
 procedure isGood(x: int): bool external;
 constrained good = x: int where isGood(x) witness 0
 //          ^^^^ error: ❌ Type checking error.
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a constraint of 'good' that calls a procedure or tests a type]
 #end
 
 /-! The error in the witness procedure is placed at the statement that initializes the
@@ -40,4 +41,5 @@ program Laurel;
 procedure pick(x: int): int external;
 constrained picked = x: int where x >= 0 witness pick(0)
 //                                               ^^^^^^^ error: ❌ Type checking error.
+// current cortex-verify: missing L3 error: ❌ Type checking error.
 #end

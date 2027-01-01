@@ -307,8 +307,9 @@ private theorem cmd_sim (hcong : WellFormedSemanticEvalExprCongr (P := P) F)
     exact ⟨_, [], .eval_set_nondet (.update (hx.trans h0) hU1 hU2)
       ⟨prev, ty, hx.trans hprev, hpty, hvty⟩ hwf, ext_update hext h1 hU1 hfr hU2, fun _ => .nil⟩
   | eval_assert =>
-    exact ⟨τ, _, .eval_assert, hext, hone _ _
-      ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩⟩
+    exact ⟨τ, _, .eval_assert, hext, fun _ =>
+      .keep ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩
+        (.keep ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩ .nil)⟩
   | eval_check =>
     exact ⟨τ, _, .eval_check, hext, hone _ _
       ⟨rfl, rfl, hsv _ rfl rfl fun y hy => by simpa [Stmt.idents] using hy⟩⟩
@@ -942,14 +943,6 @@ private theorem LoopRes.break (hvar : WellFormedSemanticEvalVar (P := P) F)
       (fun i a => assumeMd n i a.1 md true) hJ
     (ins_checks hMPa (hk1 _))
   simpa only [List.append_assoc] using hins
-
-omit [HasFvars P] [HasOps P] [HasIdent P] [HasInt P] [HasIntOps P] [LawfulHasVal P] in
-/-- A statement run is a run of the list of it alone. -/
-private theorem brun_single {s : PStmt P} {τ : SemanticStore P} {evs : List (Event P)}
-    {o : Outcome P} (h : BRunS F s τ evs o) : BRun F [s] τ evs o := by
-  cases o with
-  | normal τ1 => simpa using BRun.cons_normal h .nil
-  | exit l τ1 => exact .cons_exit h
 
 omit [HasOps P] [LawfulHasVal P] in
 /-- A replay of a checked loop from its start store, with the checks before and after it, is a

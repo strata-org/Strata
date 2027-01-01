@@ -14,9 +14,8 @@ public import Strata.Languages.Core.TypeDecl
 
 The concrete source elaboration gives the API its definitional meaning; this file
 keeps the shared client detection, the implementation-prefix renames and the
-factory-stability check (`checkLayoutFactory`), the statistics key the verifier
-reads (`omittedAssumptionKey`), the flag-off hint for failures that mention the
-heap vocabulary (`withHostedHint`), and the model-validation recognizer for
+factory-stability check (`checkLayoutFactory`), the flag-off hint for failures that
+mention the heap vocabulary (`withHostedHint`), and the model-validation recognizer for
 layout-generated names (`touchesLayout`). -/
 
 namespace Core.Heap.Hosting
@@ -52,19 +51,34 @@ def hostedDetect (p : Program) : Bool :=
 /-- The name of the API's `Heap.new`. -/
 def heapNewName : String := heapNewProc.header.name.name
 
+/-- `line` without its `file:line:col:` location prefix, when it starts with one.
+    A file's path is not program text — a path may contain spaces — so a component
+    named like the vocabulary (`…/Ref/bad.core.st`) must never count as a use. Only
+    a leading prefix is dropped: a `digits:digits:` run later in the line is the
+    diagnostic's own text, and the words before it still count. -/
+private def dropLocPrefix (line : String) : String :=
+  let parts := line.splitOn ":"
+  let isNum (s : String) := !s.isEmpty && s.toList.all Char.isDigit
+  if 2 < parts.length && isNum parts[1]! && isNum parts[2]! then
+    String.intercalate ":" (parts.drop 3)
+  else line
+
 /-- Append the `--heap-api` hint to a failure naming public hosted vocabulary the
     program does not declare. Without the flag the names are the program's to
     declare, so an unresolved one is either a missing declaration or a program
     written for the hosted API; the hint names both ways out. On a parse error
     (`parsing`) nothing counts as declared and the text may well declare the name —
     the parse fails because the spelling is a grammar token — so the way out the
-    hint names is quoting the name, not declaring it. -/
+    hint names is quoting the name, not declaring it. The `file:line:col:` prefix
+    of a diagnostic line is dropped before matching. -/
 def withHostedHint (p : Program) (err : Strata.Message) (parsing : Bool := false) :
     Strata.Message :=
   let declared : Std.HashSet String := .ofList
     (p.decls.flatMap fun d => (d.names.map (·.name)) ++ (d.funcNames.map (·.name)))
+  let msgText := toString err.message
+  let body := String.intercalate "\n" ((msgText.splitOn "\n").map dropLocPrefix)
   -- Whole identifiers only: `Ref` inside `Reference` is not a hosted-vocabulary use.
-  let tokens := ((toString err.message).split fun c =>
+  let tokens := (body.split fun c =>
     !(c.isAlphanum || c == '_' || c == '.' || c == '$')).toList.map (·.toString)
   let publicNames := (apiOpNames.filter (!isPrivateAllocOp ·)) ++ apiTypeNames ++ [heapNewName]
   match publicNames.find? fun n => !declared.contains n && tokens.contains n with
@@ -74,13 +88,6 @@ def withHostedHint (p : Program) (err : Strata.Message) (parsing : Bool := false
     { err with message := s!"{err.message}\n{n} is hosted heap vocabulary: \
       {fix}, or verify with --heap-api on." }
   | none => err
-
-/-! ## Statistics the verifier reads -/
-
-/-- A global premise omitted by the per-field layout can affect even a scalar assertion:
-    the verifier demotes every verdict of the run when a layout ran and this count is
-    positive, since any of them may depend on the omitted premise. -/
-def omittedAssumptionKey : String := "heapLowering.omittedClientAssumption"
 
 /-! ## Detecting factory rows that mention the API vocabulary
 

@@ -360,6 +360,419 @@ info: merged=0 diverged=1 stmtMerged=1 obligations=1
     (options := { symQuiet with pathCap := some 1 })
   IO.println (statsLine stats numObs)
 
+/-- The then arm of `c` holds a split on `d` that exits `outer` on one side, and the else arm of `c`
+    sets `r := -1`. `--path-cap` merges the paths of the split on `d` before those of the split
+    on `c`, so `post` fails at every cap. -/
+def exitInNestedThenPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+spec { ensures [post]: (int.ge(r, 0)); }
+{
+  r := 1;
+  outer: {
+    if (c) {
+      if (d) { exit outer; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+  }
+};
+#end
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenPgm
+  (options := { symQuiet with pathCap := some 1 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenPgm
+  (options := symQuiet)
+
+/-- `exitInNestedThenPgm` followed, inside `outer`, by a split whose arms are equal. `post` fails
+    at every cap. -/
+def exitInNestedThenThenIfPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+spec { ensures [post]: (int.ge(r, 0)); }
+{
+  r := 1;
+  outer: {
+    if (c) {
+      if (d) { exit outer; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+    if (e) { r := r; } else { r := r; }
+  }
+};
+#end
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenThenIfPgm
+  (options := { symQuiet with pathCap := some 1 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenThenIfPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenThenIfPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: post
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenThenIfPgm
+  (options := symQuiet)
+
+/-- `exitInNestedThenThenIfPgm` followed by two more equal-armed splits and an assertion, instead
+    of a postcondition. The assertion fails at every cap. -/
+def exitInNestedThenAssertPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+{
+  r := 1;
+  outer: {
+    if (c) {
+      if (d) { exit outer; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+    if (e) { r := r; } else { r := r; }
+  }
+  if (e) { r := r; } else { r := r; }
+  if (e) { r := r; } else { r := r; }
+  assert [a]: int.ge(r, 0);
+};
+#end
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenAssertPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenAssertPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify exitInNestedThenAssertPgm
+  (options := symQuiet)
+
+/-- Two blocks, each shaped like `exitInNestedThenPgm`, then two splits with equal arms and an
+    assertion, instead of a postcondition. The assertion fails at every cap. -/
+def twoNestedExitBlocksAssertPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+{
+  r := 1;
+  outer1: {
+    if (c) {
+      if (d) { exit outer1; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+  }
+  outer2: {
+    if (c) {
+      if (d) { exit outer2; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+  }
+  if (e) { r := r; } else { r := r; }
+  if (e) { r := r; } else { r := r; }
+  assert [a]: int.ge(r, 0);
+};
+#end
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoNestedExitBlocksAssertPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoNestedExitBlocksAssertPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoNestedExitBlocksAssertPgm
+  (options := symQuiet)
+
+/-- The then arm of `c` exits `outer` on two splits, `d` and `e`. The assertion after a split with
+    equal arms fails at every cap. -/
+def twoExitsPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, g : bool, out r : int)
+{
+  r := 1;
+  outer: {
+    if (c) {
+      if (d) { exit outer; }
+      if (e) { exit outer; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+  }
+  if (g) { r := r; } else { r := r; }
+  assert [a]: int.ge(r, 0);
+};
+#end
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoExitsPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoExitsPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify twoExitsPgm
+  (options := symQuiet)
+
+/-- A merging `if` on `e` after an unmerged split on `d` in the then arm of `c`. The assertion
+    fails at every cap. -/
+def plainIfResetPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+{
+  r := 1;
+  if (c) {
+    b: { if (d) { exit b; } }
+    if (e) { r := r; } else { r := r; }
+  } else { r := int.sub(0, 1); }
+  assert [a]: int.ge(r, 0);
+};
+#end
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify plainIfResetPgm
+  (options := { symQuiet with pathCap := some 1 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify plainIfResetPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify plainIfResetPgm
+  (options := { symQuiet with pathCap := some 3 })
+
+/--
+info:
+Obligation: a
+Property: assert
+Result: ❌ fail
+-/
+#guard_msgs in
+#eval Core.verify plainIfResetPgm
+  (options := symQuiet)
+
+/-- The `cover` after the join of `exitInNestedThenPgm` is reachable (`c = false`) at every cap. -/
+def coverAfterNestedExitPgm :=
+#strata
+program Core;
+procedure p(c : bool, d : bool, e : bool, out r : int)
+{
+  r := 1;
+  outer: {
+    if (c) {
+      if (d) { exit outer; }
+      r := 5;
+    } else { r := int.sub(0, 1); }
+  }
+  if (e) { r := r; } else { r := r; }
+  cover [k]: int.lt(r, 0);
+};
+#end
+
+/--
+info:
+Obligation: k
+Property: cover
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify coverAfterNestedExitPgm
+  (options := { symQuiet with pathCap := some 1 })
+
+/--
+info:
+Obligation: k
+Property: cover
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify coverAfterNestedExitPgm
+  (options := { symQuiet with pathCap := some 2 })
+
+/--
+info:
+Obligation: k
+Property: cover
+Result: ✅ pass
+-/
+#guard_msgs in
+#eval Core.verify coverAfterNestedExitPgm
+  (options := symQuiet)
+
+/-- Four blocks, each holding a split on `d` nested in the then arm of a split on `c`, with an
+    `exit` of the block on one side, and an assertion after each block. -/
+def repeatedNestedExitPgm :=
+#strata
+program Core;
+procedure p(c1 : bool, d1 : bool, c2 : bool, d2 : bool, c3 : bool, d3 : bool, c4 : bool, d4 : bool,
+            out r : int)
+spec { ensures [post]: (int.ge(r, 0)); }
+{
+  r := 0;
+  o1: { if (c1) { if (d1) { r := int.add(r, 1); exit o1; } r := int.add(r, 2); } else { r := int.add(r, 3); } }
+  assert [a1]: int.ge(r, 0);
+  o2: { if (c2) { if (d2) { r := int.add(r, 1); exit o2; } r := int.add(r, 2); } else { r := int.add(r, 3); } }
+  assert [a2]: int.ge(r, 0);
+  o3: { if (c3) { if (d3) { r := int.add(r, 1); exit o3; } r := int.add(r, 2); } else { r := int.add(r, 3); } }
+  assert [a3]: int.ge(r, 0);
+  o4: { if (c4) { if (d4) { r := int.add(r, 1); exit o4; } r := int.add(r, 2); } else { r := int.add(r, 3); } }
+  assert [a4]: int.ge(r, 0);
+};
+#end
+
+/-- info: merged=0 diverged=80 stmtMerged=0 obligations=201 -/
+#guard_msgs in
+#eval do
+  let (stats, numObs) ← getEvalStats repeatedNestedExitPgm
+  IO.println (statsLine stats numObs)
+
+/-- info: merged=0 diverged=8 stmtMerged=8 obligations=5 -/
+#guard_msgs in
+#eval do
+  let (stats, numObs) ← getEvalStats repeatedNestedExitPgm
+    (options := { symQuiet with pathCap := some 1 })
+  IO.println (statsLine stats numObs)
+
 ---------------------------------------------------------------------
 -- buggyPgm — negative soundness test
 ---------------------------------------------------------------------

@@ -72,6 +72,9 @@ procedure callInInvariantUnchecked() entry opaque {
     i := i + 1
   }
 };
+// current cortex-verify: missing L13 error: precondition could not be proved
+// current cortex-verify: missing L13 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L13 error: precondition of a call in a contract could not be proved
 #end
 
 /-! ## Well-formedness obligations chain across invariants
@@ -131,6 +134,9 @@ procedure preStateIsNotEnough() entry opaque {
     i := i + 1
   }
 };
+// current cortex-verify: missing L13 error: precondition could not be proved
+// current cortex-verify: missing L13 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L13 error: precondition of a call in a contract could not be proved
 #end
 
 /-! ## A quantifier in an invariant keeps its call's obligation
@@ -170,6 +176,7 @@ procedure quantifiedCallInInvariantUnchecked() entry opaque {
     i := i + 1
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'pureDiv', which has preconditions, under a quantifier in a contract]
 #end
 
 #eval testLaurelVerification <|
@@ -193,6 +200,7 @@ procedure quantifiedCallInInvariantChecked() entry opaque {
     i := i + 1
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'pureDiv', which has preconditions, under a quantifier in a contract]
 #end
 
 /-! ## A loop closed by a later sibling's `goto` checks well-formedness at the loop head
@@ -225,6 +233,9 @@ procedure siblingGotoLoop() entry opaque {
     if (i < 10) then { goto head }
   } tail
 };
+// current cortex-verify: missing L13 error: precondition could not be proved
+// current cortex-verify: missing L13 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L13 error: precondition of a call in a contract could not be proved
 #end
 
 /-! ## A header entered only by a jump keeps its well-formedness check
@@ -258,6 +269,9 @@ procedure jumpedHeader() opaque {
     if (i < 10) then { goto head }
   } tail
 };
+// current cortex-verify: missing L14 error: precondition could not be proved
+// current cortex-verify: missing L14 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L14 error: precondition of a call in a contract could not be proved
 #end
 
 /-! ## A header nested in a block is closed by a `goto` after the block
@@ -289,6 +303,9 @@ procedure nestedHeaderLoop() entry opaque {
   d := d - 1;
   if (i < 10) then { goto head }
 };
+// current cortex-verify: missing L14 error: precondition could not be proved
+// current cortex-verify: missing L14 error: loop invariant 0 maintained could not be proved
+// current cortex-verify: extra L14 error: precondition of a call in a contract could not be proved
 #end
 
 /-! ## Loop labels are local to a procedure

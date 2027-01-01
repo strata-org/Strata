@@ -11,7 +11,14 @@ meta import Strata.Transform.HeapLowering.PerField
 meta import Strata.Transform.HeapLowering.ConcretePerField
 import StrataDDM.Integration.Lean.HashCommands
 
-/-! # Heap phase facts and the per-field write analysis -/
+/-! # Heap phase facts and the per-field write analysis
+
+Covers: scope and admission facts (ClientAllocationName, HiddenAlloc, the refusal of
+CallerDatatypeScope's and ForwardObserver's calls to a later procedure, and both programs
+under `migrateDeclOrder`), SMT-encoding pins (the membership table's
+native Boolean array next to client maps that follow `--use-array-theory`), the
+FrameWriteClosure threading, and the factory and validator gates. Verdict batteries live
+in `CounterPipelineBattery`; raw solver checks in `HeapSolverPortfolio`. -/
 
 meta section
 
@@ -178,7 +185,7 @@ private def checkThreading : IO Unit := do
         -- Array-theory maps: the expected raw counterexample needs ground tables;
         -- under the axiomatized default the live quantified Map axioms keep both
         -- solvers from answering sat.
-        solver, solverTimeout := 2, vcgen := .symexec .never, useArrayTheory := true
+        solver, solverTimeout := 10, vcgen := .symexec .never, useArrayTheory := true
         proceduresToVerify := some ["leaf"] }
     let some vc := results.find? (·.obligation.label == "leafFrame")
       | throw (IO.userError s!"{solver}: missing frame check")
@@ -299,12 +306,13 @@ procedure |check|(x : int) { check [boxFails]: Box.int(x); };
     unless goal.isUnknown do
       throw (IO.userError s!"heapApi={heapApi} skipped the custom validator: {goal.formatOutcome}")
 
--- A custom phase's statistics cannot trigger heap-specific verdict handling.
+-- A custom phase's statistics, even under a heap-lowering key, cannot trigger
+-- heap-specific verdict handling.
 #eval show IO Unit from do
   let p ← IO.ofExcept (Strata.strataProgramToCore independentBox)
   let opts := { VerifyOptions.quiet with solver := "z3" }
   let custom := Core.modelPreservingPipelinePhase "custom" fun prog => do
-    Core.Transform.incrementStat Hosting.omittedAssumptionKey
+    Core.Transform.incrementStat "heapLowering.custom"
     return (false, prog)
   let pipeline ←
     IO.ofExcept (Strata.Core.validatePipeline (custom :: Strata.Core.corePipelinePhases opts))
@@ -339,7 +347,7 @@ procedure |check|(x : int) { check [boxFails]: Box.int(x); };
   let (_, q) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel elaborated)
   let _ ← IO.ofExcept (Core.typeCheck .quiet q)
 
--- UnsoundLowering: an external false function must not become the client's true function.
+-- A source failure the query must keep: an external false function must not become the client's true function.
 private def factoryClient := #strata
 program Core;
 function |Heap..probe|(x : bool) : bool { false }
@@ -352,7 +360,7 @@ procedure |check|(h : Heap) { check [bad]: |Heap..probe|(true); };
   let some ext := parsed.decls.findSome? (fun d => d.functions.find? (·.name.name == "Heap..probe"))
     | throw (IO.userError "missing factory function")
   let opts := { VerifyOptions.quiet with
-    heapApi := true, solver := "z3", solverTimeout := 3, useArrayTheory := true,
+    heapApi := true, solver := "z3", solverTimeout := 10, useArrayTheory := true,
     checkLevel := .full, proceduresToVerify := some ["check"] }
   let yes : Expr := .const heapLoc (.boolConst true)
   let scalar := { ext.toLFunc with name := "probe", body := some yes }

@@ -54,6 +54,7 @@ procedure contains(c0: Sequence<int>, c1: Sequence<int>, term: Sequence<bool>, r
   };
   r := cur != -1 && seqSelect(term, cur)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -104,4 +105,5 @@ procedure contains(c0: Sequence<int>, c1: Sequence<int>, term: Sequence<bool>, r
   };
   r := cur != -1 && seqSelect(term, cur)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of procedure 'stored' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

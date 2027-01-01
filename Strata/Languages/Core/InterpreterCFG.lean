@@ -50,7 +50,7 @@ example (π : String → Option Procedure) (fuel : Nat)
     ReplayM Expression (ICFGConfig String Command Expression) :=
   runCoreInterpCFG (m := ReplayM Expression) π fuel c
 
-/-- Elaborates under the faithful-legacy eval instance. -/
+/-- Elaborates under the `EvalM` instance. -/
 example (π : String → Option Procedure) (fuel : Nat)
     (c : ICFGConfig String Command Expression) :
     EvalM (ICFGConfig String Command Expression) :=

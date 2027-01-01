@@ -223,7 +223,11 @@ def shippedOrderVerdicts : List (String × String) :=
     Core.ProgramFact.assertPhase .noProcedureContracts, Strata.Core.passFunctionInlining,
     Strata.Core.passBetaReduce, Strata.Core.passUnrollBoundedQuantifiers,
     Strata.Core.passFoldAxioms, Strata.Core.passEqualitySimplification, Strata.Core.passLambdaLift]
-  let symEvalOrder := [Strata.Core.passTypeCheck, Strata.Core.passTermCheck,
+  -- `desugarAsserts` follows type checking: symbolic evaluation requires that no `assert` reach
+  -- it (`noAssertOnlyCheckAssume`).
+  let symEvalOrder := [Strata.Core.passTypeCheck,
+    _root_.Core.unchangedLabelCexLink _root_.Core.desugarAssertsPipelinePhase,
+    Strata.Core.passTermCheck,
     Strata.Core.passPrecondElim,
     Strata.Core.passGenOpaqueTypeParams, Strata.Core.passMonomorphizeFunctions,
     Strata.Core.passSymbolicEval, Strata.Core.passFunctionInlining, Strata.Core.passBetaReduce,

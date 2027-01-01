@@ -526,9 +526,9 @@ theorem loopElimPhase_inv {s s' : Transform.CoreTransformState} {p p' : Program}
 
 /-- **`loopElim` meets its obligation** (`LoopElimSound`): it carries specifications back to
     the entry with each name (`loopElim_routesSpecs`) and ends every run from a totalized state
-    and program in a loop-free one (`loopElimPhase_inv`). -/
+    and program without `assert` in a loop-free one (`loopElimPhase_inv`). -/
 theorem loopElim_holds : LoopElimSound :=
-  ⟨loopElim_routesSpecs _, fun _ _ _ _ hI h => loopElimPhase_inv h hI⟩
+  ⟨loopElim_routesSpecs _, fun _ _ _ _ hI h => loopElimPhase_inv h hI.1⟩
 
 end Core.Specification.Analysis.WPPipeline.LoopElim
 

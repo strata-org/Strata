@@ -134,7 +134,8 @@ private theorem cmd_agree (h : EvalAgree F F' r Q) {c : Cmd Expression}
   | eval_assert =>
     have he := hQ _ (by rw [Statement.collectExprs_assert]; exact List.mem_singleton_self _)
     exact ⟨_, EvalCmdE.eval_assert,
-      .cons ⟨⟨rfl, rfl, fun _ => h.holds_iff he _ _ _⟩, rfl, rfl⟩ .nil⟩
+      .cons ⟨⟨rfl, rfl, fun _ => h.holds_iff he _ _ _⟩, rfl, rfl⟩
+        (.cons ⟨⟨rfl, rfl, fun _ => (h.holds_iff he _ _ _).1⟩, rfl, rfl⟩ .nil)⟩
   | eval_check =>
     have he := hQ _ (by rw [Statement.collectExprs_check]; exact List.mem_singleton_self _)
     exact ⟨_, EvalCmdE.eval_check,

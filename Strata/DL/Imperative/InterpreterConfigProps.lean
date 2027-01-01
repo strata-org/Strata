@@ -13,6 +13,8 @@ public import Strata.Util.ListMapProps
 
 /-! # Properties of `IConfig`
 
+* `IStore.get_foldl_update`, `IStore.isSome_get_foldl_update`: after binding the pairs of a list,
+  a value of a store is the store's or a pair's, and a bound name stays bound;
 * `InterpLang.absStore_update`, `InterpLang.absStore_project`, `storeDenotes_iff`: the semantic
   image of runtime stores commutes with the store operations, and `StoreDenotes` is denotation
   plus equality with the image;
@@ -22,7 +24,10 @@ public import Strata.Util.ListMapProps
 * `StepStmtE.lvl_defines`: a reference step grows the level store only by the names of the
   command it runs at that level;
 * `ScopeFrame.record_exact`: the frame recorded for such a step stays exact;
-* `Config.wrapSeqs_add`: sequence towers compose. -/
+* `Config.wrapSeqs_add`: sequence towers compose;
+* `ScopeFrame.exit_base`, `ScopeFrame.record_defined_isSome`: leaving a block whose frame
+  records its names keeps the store's base, and recording a step keeps whether the frame records
+  them. -/
 
 namespace Imperative
 
@@ -48,6 +53,46 @@ variable {P : PureExpr} [InterpLang P] {CmdT : Type}
     simp [IStore.get, IStore.update, RStore.update, InterpLang.writesFind?_insert_self]
   · simp [IStore.get, IStore.update, RStore.update,
       InterpLang.writesFind?_insert_ne _ _ _ _ h, h]
+
+omit [InterpLang P] in
+/-- A value of a store after binding the pairs of a list is the store's or a pair's. The
+    interpreter language is an implicit argument, so this applies to a store over any instance. -/
+theorem IStore.get_foldl_update [DecidableEq P.Ident] {I : InterpLang P} {s : @IStore P I} :
+    ∀ {l : List (P.Ident × P.Expr)} {y : P.Ident} {v : P.Expr},
+      (l.foldl (fun σ p => σ.update p.1 p.2) s).get y = some v → s.get y = some v ∨ (y, v) ∈ l := by
+  intro l
+  induction l generalizing s with
+  | nil => intro y v h; exact .inl h
+  | cons p l ih =>
+    obtain ⟨x, w⟩ := p
+    intro y v h
+    simp only [List.foldl_cons] at h
+    rcases ih h with h | h
+    · simp only [IStore.get_update, RStore.update] at h
+      split at h
+      · next hy =>
+        cases h
+        subst hy
+        exact .inr List.mem_cons_self
+      · exact .inl h
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+omit [InterpLang P] in
+/-- Binding the pairs of a list keeps every bound name bound. The interpreter language is an
+    implicit argument, as for `IStore.get_foldl_update`. -/
+theorem IStore.isSome_get_foldl_update [DecidableEq P.Ident] {I : InterpLang P}
+    {s : @IStore P I} : ∀ {l : List (P.Ident × P.Expr)} {y : P.Ident},
+      (s.get y).isSome → ((l.foldl (fun σ p => σ.update p.1 p.2) s).get y).isSome := by
+  intro l
+  induction l generalizing s with
+  | nil => intro y h; exact h
+  | cons p l ih =>
+    intro y h
+    refine ih ?_
+    simp only [IStore.get_update, RStore.update]
+    split
+    · rfl
+    · exact h
 
 /-- Dropping the names `D` from an interpreter store stands for `dropVars D`. -/
 @[simp] theorem IStore.get_drop [DecidableEq P.Ident] (D : List P.Ident) (s : IStore P) :
@@ -406,6 +451,25 @@ theorem ScopeFrame.record_exact [DecidableEq P.Ident] [CmdDefs P CmdT] {fr : Sco
   · simp [ScopeFrame.record, ScopeFrame.Exact]
   · simp only [ScopeFrame.record, ScopeFrame.Exact] at hex ⊢
     grind [Option.isNone_iff_eq_none]
+
+/-- Leaving a block whose frame records its names keeps the store's base. -/
+theorem ScopeFrame.exit_base [DecidableEq P.Ident] (fr : ScopeFrame P) (σ : IStore P)
+    (h : fr.defined.isSome = true) : (fr.exit σ).base = σ.base := by
+  unfold ScopeFrame.exit
+  split
+  · rfl
+  · rename_i hn
+    rw [hn] at h
+    cases h
+
+/-- Recording a step keeps whether the frame records its block's names. -/
+theorem ScopeFrame.record_defined_isSome [DecidableEq P.Ident] [CmdDefs P CmdT]
+    (fr : ScopeFrame P) (c? : Option CmdT) :
+    (fr.record c?).defined.isSome = fr.defined.isSome := by
+  unfold ScopeFrame.record
+  split
+  · simp_all
+  · rfl
 
 end -- public section
 

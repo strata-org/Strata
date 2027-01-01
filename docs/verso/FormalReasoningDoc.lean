@@ -682,6 +682,9 @@ obligation extraction, and the soundness of the solver.
 Proving the phases correct is a separate task. `MonomorphizeFunctionsCorrect.lean`, for
 example, proves `PhaseOverapproximatesFrom` for function monomorphization on programs without
 procedures.
+The symexec phase of `--vcgen symexec` (the path explorer) is proved to over-approximate the checked
+body of each procedure, under every merge policy, in a per-procedure form
+(`symExecPhase_checks_every_procedure`) rather than as `PhaseOverapproximatesFrom`.
 
 # Reasoning about Program Transformations
 

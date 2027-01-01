@@ -48,6 +48,8 @@ procedure d2() opaque {
   check a == b
 //^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
+// current cortex-verify: missing L5 error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
+// current cortex-verify: extra L5 error: assertion does not hold [source counterexample: genuine; quality=whole-verification-unit]
 #end
 
 /-- A loop condition with an effect. -/
@@ -88,6 +90,8 @@ procedure lf() opaque {
   while ({ i := $intAdd(i, 1); $intLt(i, 3) }) invariant i == 0 { }
 //                                                       ^^^^^^ error: loop invariant 0 maintained does not hold [source counterexample: genuine; quality=whole-verification-unit]
 };
+// current cortex-verify: missing L4 error: loop invariant 0 maintained does not hold [source counterexample: genuine; quality=whole-verification-unit]
+// current cortex-verify: extra L4 error: loop invariant does not hold [source counterexample: genuine; quality=whole-verification-unit]
 #end
 
 /-- An `exit` inside an expression block, after which an assertion fails. -/
@@ -115,6 +119,7 @@ procedure vb() opaque {
   check y == 7
 //^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a goto to the unknown label 'B']
 #end
 
 /-- A labelled block left by an `exit` to its own label before its value, as the operand of a
@@ -128,6 +133,7 @@ procedure cvb() opaque {
   check y == 7
 //^^^^^^^^^^^^ error: assertion could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a goto to the unknown label 'B']
 #end
 
 /-- A field store in a loop condition through a receiver that assigns `x` and declares `k`. The
@@ -145,6 +151,7 @@ procedure g2(p: P) opaque modifies p {
 //            ^^^^^^^^^^^^ error: loop invariant 0 on entry could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 //            ^^^^^^^^^^^^ error: loop invariant 0 maintained could not be proved [source counterexample: unknown]
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass, destructive assignments are not supported in transparent bodies or contracts]
 #end
 
 /-- A field store in a loop condition through the receiver `q#nxt`, which the stored value
@@ -159,6 +166,7 @@ procedure gb() opaque modifies * {
   while (((q#nxt)#f := { q#nxt := r; 1 }) < 0) invariant a#f == 1 && r#f == 0 { }
 //                                                       ^^^^^^^^^^^^^^^^^^^^ error: loop invariant 0 on entry could not be proved [source counterexample: unknown; quality=whole-verification-unit]
 };
+// current cortex-verify: fails Cortex lowering failed: ReservedNames: the program names '$heap': names starting with '$heap' are reserved for the names that the lowering to Core generates
 #end
 
 #eval do

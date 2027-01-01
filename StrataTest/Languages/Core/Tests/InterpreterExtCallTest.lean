@@ -77,7 +77,7 @@ private def σ0 : RStore Expression := fun n =>
 private def env0 : IEnv Expression := { store := .ofStore σ0, factory := Core.Factory }
 
 /-- The `EvalM` options of every run. -/
-private def opts : EvalOpts := EvalOpts.legacy 100
+private def opts : EvalOpts := EvalOpts.ofFuel 100
 
 /-- `x` after one step of `stepCmdWith (extView y₀)` on `callerCmd`, `none` for every other
     outcome. -/

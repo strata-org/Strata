@@ -15,7 +15,7 @@ contract made the re-resolution after `TypeAliasElim` report `'Count' is not def
 internal error.
 -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 type Count = int

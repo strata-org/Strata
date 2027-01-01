@@ -108,8 +108,6 @@ Key theorems:
   reported failing;
 * `VCResult.demoteSat_gated`, `VCResults.demoteUnprovedTermination_only_demotes` — the
   recursive-definition rule only turns a `sat` gated check into `unknown` with its model;
-* `confirmByRecheck_reconstruction`, `confirmByRecheck_outcome` — confirming a counterexample
-  after its fact recheck keeps the lift's reconstruction and gates the outcome as confirmed;
 * `VCResult.isSuccess_failedParts`, `VCResult.isSuccess_failedPartResults`,
   `VCResult.isSuccess_callSites`, `VCResult.isSuccess_memberIds` and their `assertId_*`
   counterparts — the fields a result lists only for its message leave whether it passes and the
@@ -122,7 +120,8 @@ Key theorems:
 * `Program.eraseStatementMetaData_tagStatements` — tagging a program's statements
   (`Program.tagStatements`) changes only their metadata;
 * `transformPipelinePhases_termCheck_segment` — the verification pipeline runs type checking,
-  ascription erasure, phases that keep recursive blocks, then `termCheck`. -/
+  the desugaring of `assert`s, ascription erasure, phases that keep recursive blocks, then
+  `termCheck`. -/
 
 namespace Core
 
@@ -1105,7 +1104,7 @@ private theorem passiveVCGenLink_linkPreservesAt [LiftWorkBudget]
     · rw [ite_eq_left h]; exact hx
     · rw [ite_eq_right h]; exact hy
   unfold passiveVCGenLink
-  iterate 3 refine ite_ok (unchangedLabelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
+  iterate 4 refine ite_ok (unchangedLabelCexLink_linkPreservesAt _ _ _ _ _ _) ?_
   refine ite_ok (segmentTopCexLink_linkPreservesAt _ _ _ _ _ _) ?_
   iterate 2 refine ite_ok (headOnlyCexLink_linkPreservesAt _ _ _ _ _ _) ?_
   refine ite_ok (callElimCexLink_linkPreservesAt _ _ _ _ _ _) ?_
@@ -1138,7 +1137,7 @@ private theorem passiveVCGenLink_upstream [LiftWorkBudget] (moreFns : @Lambda.Fa
     · rw [ite_eq_left h]; exact hx
     · rw [ite_eq_right h]; exact hy
   unfold passiveVCGenLink
-  iterate 3 refine ite_ok (unchangedLabelCexLink_upstream _ _ _) ?_
+  iterate 4 refine ite_ok (unchangedLabelCexLink_upstream _ _ _) ?_
   refine ite_ok (segmentTopCexLink_upstream _ _ _) ?_
   iterate 2 refine ite_ok (headOnlyCexLink_upstream _ _ _) ?_
   refine ite_ok (callElimCexLink_upstream _ _ _) ?_
@@ -1564,16 +1563,20 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         List.map_cons, List.map_nil, List.nil_append, List.cons_append, List.append_nil,
         List.map_eq_cons_iff, List.map_eq_nil_iff] at hmap
   case symexec.none =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, r18, _, rfl, h18, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10,
       hc11, hc12, hc13, hc14, hc15, hc16, hc17, -⟩ := hch
     have hP4 := h4 ▸ (hprod r4 (by simp)).2
     have hP12 := h12 ▸ (hprod r12 (by simp)).2
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_4 =>
       exact level_termCheck π r4 r5 h4 hP4 hc4
@@ -1586,14 +1589,18 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         (@symExecCexLink_linkPreservesAt · _ _ _ _) _ _ _ _
     all_goals level_any
   case symexec.some =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, hmap⟩ := hmap
     obtain ⟨r9, _, rfl, h9, r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, hmap⟩ := hmap
     obtain ⟨r13, _, rfl, h13, r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, hmap⟩ := hmap
     obtain ⟨r17, _, rfl, h17, r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10,
       hc11, hc12, hc13, hc14, hc15, hc16, hc17, hc18, hc19, -⟩ := hch
-    have hu1 : r1.input.ProcNamesUnique := hhead r1 rfl ▸ huniq (by simp [hp])
+    have hud : rd.input.ProcNamesUnique := hhead rd rfl ▸ huniq (by simp [hp])
+    have hu1 : r1.input.ProcNamesUnique :=
+      hcd ▸ desugarAssertsPhase_procNamesUnique (hdA ▸ (hprod rd (by simp)).2 :) hud
     have hu2 : r2.input.ProcNamesUnique := hc1 ▸ eraseAscriptionsPhase_procNamesUnique
       (h1 ▸ (hprod r1 (by simp)).2 :) hu1
     have hP2 := h2 ▸ (hprod r2 (by simp)).2
@@ -1612,6 +1619,8 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     have hu8 : r8.input.ProcNamesUnique :=
       hc7 ▸ seqTotalizePhase_procNamesUnique (h7 ▸ (hprod r7 (by simp)).2 :) hu7
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
       ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
     case refine_2 =>
@@ -1635,18 +1644,22 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         (@symExecCexLink_linkPreservesAt · _ _ _ _) _ _ _ _
     all_goals level_any
   case symbolic.none =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15,
       hc16, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
@@ -1657,6 +1670,7 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     case refine_11 => exact level_nondetElim_symbolicEval π r11 r12 _ _ h11 hP11 hc11 h12 _ _ _ _
     all_goals level_any
   case wp.none =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
@@ -1664,12 +1678,15 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
     obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
       hc17, hc18, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
@@ -1684,6 +1701,7 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         (PhaseRecord.sourceUnit_nil_of h12 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
   case symbolic.some =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
@@ -1691,10 +1709,13 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, r18, _,
       rfl, h18, r19, _, rfl, h19, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
       hc17, hc18, -⟩ := hch
-    have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
+    have hud : rd.input.ProcNamesUnique := hhead rd rfl ▸ huniq (by simp [hp])
+    have hu0 : r0.input.ProcNamesUnique :=
+      hcd ▸ desugarAssertsPhase_procNamesUnique (hdA ▸ (hprod rd (by simp)).2 :) hud
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
     have hP1 := h1 ▸ (hprod r1 (by simp)).2
@@ -1715,6 +1736,8 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     have hu7 : r7.input.ProcNamesUnique :=
       hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
@@ -1736,6 +1759,7 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     case refine_13 => exact level_nondetElim_symbolicEval π r13 r14 _ _ h13 hP13 hc13 h14 _ _ _ _
     all_goals level_any
   case wp.some =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
@@ -1743,10 +1767,13 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, r16, _, rfl, h16, r17, _, rfl, h17, hmap⟩ := hmap
     obtain ⟨r18, _, rfl, h18, r19, _, rfl, h19, r20, _, rfl, h20, r21, _, rfl, h21, r22, _, rfl, h22, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, hc15, hc16,
       hc17, hc18, hc19, hc20, -⟩ := hch
-    have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
+    have hud : rd.input.ProcNamesUnique := hhead rd rfl ▸ huniq (by simp [hp])
+    have hu0 : r0.input.ProcNamesUnique :=
+      hcd ▸ desugarAssertsPhase_procNamesUnique (hdA ▸ (hprod rd (by simp)).2 :) hud
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
     have hP1 := h1 ▸ (hprod r1 (by simp)).2
@@ -1767,6 +1794,8 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     have hu7 : r7.input.ProcNamesUnique :=
       hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
@@ -1792,16 +1821,20 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         (PhaseRecord.sourceUnit_nil_of h14 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
   case leanComp.none | leanStep.none =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, hmap⟩ := hmap
     obtain ⟨r4, _, rfl, h4, r5, _, rfl, h5, hmap⟩ := hmap
     obtain ⟨r6, _, rfl, h6, r7, _, rfl, h7, r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, -⟩ := hch
     have hP3 := h3 ▸ (hprod r3 (by simp)).2
     have hP11 := h11 ▸ (hprod r11 (by simp)).2
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
@@ -1815,15 +1848,19 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
         (PhaseRecord.sourceUnit_nil_of h12 fun _ _ => ⟨_, _, rfl⟩) _ _ _ _
     all_goals level_any
   case leanComp.some | leanStep.some =>
+    obtain ⟨rd, _, rfl, hdA, hmap⟩ := hmap
     obtain ⟨r0, _, rfl, h0, hmap⟩ := hmap
     obtain ⟨r1, _, rfl, h1, r2, _, rfl, h2, r3, _, rfl, h3, r4, _, rfl, h4, hmap⟩ := hmap
     obtain ⟨r5, _, rfl, h5, r6, _, rfl, h6, r7, _, rfl, h7, hmap⟩ := hmap
     obtain ⟨r8, _, rfl, h8, r9, _, rfl, h9, hmap⟩ := hmap
     obtain ⟨r10, _, rfl, h10, r11, _, rfl, h11, r12, _, rfl, h12, r13, _, rfl, h13, hmap⟩ := hmap
     obtain ⟨r14, _, rfl, h14, r15, _, rfl, h15, rfl⟩ := hmap
+    obtain ⟨hcd, hch⟩ := hch
     obtain ⟨hc0, hch⟩ := hch
     obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc13, hc14, -⟩ := hch
-    have hu0 : r0.input.ProcNamesUnique := hhead r0 rfl ▸ huniq (by simp [hp])
+    have hud : rd.input.ProcNamesUnique := hhead rd rfl ▸ huniq (by simp [hp])
+    have hu0 : r0.input.ProcNamesUnique :=
+      hcd ▸ desugarAssertsPhase_procNamesUnique (hdA ▸ (hprod rd (by simp)).2 :) hud
     have hu1 : r1.input.ProcNamesUnique :=
       hc0 ▸ eraseAscriptionsPhase_procNamesUnique (h0 ▸ (hprod r0 (by simp)).2 :) hu0
     have hP1 := h1 ▸ (hprod r1 (by simp)).2
@@ -1844,6 +1881,8 @@ theorem coreStatementLinkedPhases_levelsOKT [LiftWorkBudget] (π : String → Op
     have hu7 : r7.input.ProcNamesUnique :=
       hc6 ▸ seqTotalizePhase_procNamesUnique (h6 ▸ (hprod r6 (by simp)).2 :) hu6
     simp only [List.map_cons, List.map_nil]
+    refine ⟨?ed, ?_⟩
+    case ed => level_any
     refine ⟨?e0, ?_⟩
     case e0 => level_any
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, trivial⟩
@@ -1908,6 +1947,8 @@ private def KeepsProcLemmaNames (t : Program → Transform.CoreTransformM (Bool 
 private theorem coreLinkedPhases_keepsProcLemmaNames (options : VerifyOptions)
     (moreFns : @Lambda.Factory CoreLParams) :
     ∀ q ∈ coreLinkedPhases options moreFns, KeepsProcLemmaNames q.transform := by
+  have h0 : KeepsProcLemmaNames desugarAssertsPipelinePhase.transform :=
+    fun _ _ => desugarAssertsPhase_procLemmaNamesUnique
   have h1 : KeepsProcLemmaNames eraseAscriptionsPipelinePhase.transform :=
     fun _ _ => eraseAscriptionsPhase_procLemmaNamesUnique
   have h2 : ∀ ps k, KeepsProcLemmaNames (filterProceduresPipelinePhase ps k).transform :=
@@ -1976,8 +2017,8 @@ private theorem coreLinkedPhases_keepsProcLemmaNames (options : VerifyOptions)
       symExecCexLink, exactCexLinkT, insCexLinkIn, stringsToSmtCexLink, List.map_cons, List.map_nil, List.cons_append,
       List.nil_append, List.append_nil, List.drop_succ_cons, List.drop_zero,
       ↓reduceIte, Bool.false_eq_true, List.not_mem_nil, false_implies, implies_true, and_true,
-      h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
-      h21, h22, h23, h24, h25, h26, h27]
+      h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
+      h20, h21, h22, h23, h24, h25, h26, h27]
 
 /-- A run whose every phase keeps a property `P` of programs ends at a program with `P` when it
     starts at one. -/
@@ -2233,8 +2274,9 @@ theorem verify_counterexample_sound_pipeline_lift
     well-formed with no Boolean constructor (`extendDivZero_wf`, `extendProbes_wf`,
     `extendModelDivZero_wf`, `VCResult.anonFactory_wf` and their `constrsNotBool` counterparts),
     and the other premises of `LiftPremises` are taken as they are, at that factory. `ints` is
-    `true` for the lift, and `false` for the lift the fact recheck confirms, which gives an
-    integer division by zero no value where the table gives none.
+    `true` for the lift, and `false` for a lift that reads only the model's values
+    (`CELInputs.modelOnlyDivZeroFactory`), which gives an integer division by zero no value where the
+    table gives none.
 
     The validity concluded is relative to the interpretations of that factory: those of `F` that
     give the probed applications the table's values (`Interp.ofExtendProbes`,
@@ -2445,25 +2487,6 @@ theorem composeCFGLinksNoLink_fst (target : CFGSourceReplay.CFGTarget)
   induction links.reverse generalizing A B with
   | nil => rfl
   | cons _ _ ih => obtain ⟨_, _, _⟩ := B; exact ih _ _
-
-/-- **A fact recheck keeps the lift's reconstruction.**  Confirming a lifted result after its
-    fact recheck (`VCResult.confirmByRecheck`) changes its gate's verdict only, so the
-    reconstruction reported is the one the lift computed, which the end-to-end theorems are
-    about. The end-to-end theorems cover the replay; that the facts the obligation assumes hold
-    for the replayed values is checked by the solver, not proved, and relies on the facts being
-    encoded exactly (`factRecheckEncodesExactly`). -/
-theorem confirmByRecheck_reconstruction (pre lifted : VCResult) :
-    (pre.confirmByRecheck lifted).reconstruction = lifted.reconstruction := by
-  unfold VCResult.confirmByRecheck; split <;> rfl
-
-/-- **A fact recheck gates the outcome as a confirmed one.**  For a lifted result whose
-    reconstruction is `o`, the outcome after its fact recheck is the outcome before the lift
-    under the reconstruction gate with the counterexample confirmed. -/
-theorem confirmByRecheck_outcome (pre lifted : VCResult) (o : BackLinkOutcome Expression Command)
-    (h : lifted.reconstruction = .reconstructed o) :
-    (pre.confirmByRecheck lifted).outcome =
-      pre.outcome.map (applyReconstructionVerdict pre.obligation.property o true) := by
-  simp [VCResult.confirmByRecheck, h]
 
 /-- **The factory of a program's environment has no Boolean constructor.**  Building the
     evaluation environment of `program` (`buildEnv`, registering the program's datatypes
@@ -2768,12 +2791,13 @@ theorem Program.eraseStatementMetaData_tagStatements (p : Program) :
 
 /-- **In the verification pipeline, the phases between ascription erasure and `termCheck` keep
     recursive blocks.** The phase list (`transformPipelinePhases`) is a prefix, the
-    type-checking phase, the ascription-erasing phase, phases `mid` that keep recursive blocks
-    (`PipelinePhase.KeepsRecBlocks`), `termCheck`, and the rest. -/
+    type-checking phase, the desugaring of `assert`s, the ascription-erasing phase, phases `mid`
+    that keep recursive blocks (`PipelinePhase.KeepsRecBlocks`), `termCheck`, and the rest. -/
 theorem transformPipelinePhases_termCheck_segment (options : VerifyOptions)
     (moreFns : Lambda.Factory CoreLParams) :
     ∃ pre mid post, transformPipelinePhases options moreFns =
       pre ++ unchangedLabelCexLink (typeCheckPipelinePhase options (moreFns := moreFns)) ::
+        unchangedLabelCexLink desugarAssertsPipelinePhase ::
         unchangedLabelCexLink eraseAscriptionsPipelinePhase ::
           (mid ++ termCheckCexLink termCheckPipelinePhase :: post) ∧
       ∀ pp ∈ mid, pp.KeepsRecBlocks := by
@@ -2905,7 +2929,7 @@ theorem VCResult.afterProbedCheck_fst (report : VCResult → VCResult) (raw r : 
   · simp only []
     split
     · exact .inr rfl
-    · split <;> exact .inl rfl
+    · exact .inl rfl
 
 end -- public section
 

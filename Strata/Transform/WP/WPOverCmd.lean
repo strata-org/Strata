@@ -214,8 +214,10 @@ private theorem spec_check (hF : WellFormedSemanticEvalBase F) (Lc : List P.Iden
     refine ⟨fun σ σL t cnd b tr hOn (.cmd hE) hct => ?_, fun _ σ σL X evs o hOn hR hfe => ?_,
       fun _ σs σL K hO hK => ?_⟩
   case inl.refl.refl.refine_1 => exact absurd hct.claim (claim_noObl rfl hE)
-  case inr.inl.refl.refl.refine_1 | inr.inr.inl.refl.refl.refine_1
-    | inr.inr.inr.refl.refl.refine_1 =>
+  case inr.inl.refl.refl.refine_1 =>
+    cases hE
+    exact absurd hct.claim (Claim.not_assume_last (evs := [_]))
+  case inr.inr.inl.refl.refl.refine_1 | inr.inr.inr.refl.refl.refine_1 =>
     simp only [resolveItem, List.mapM_cons, Except.bind_is_ok, Except.pure_is_ok] at hi
     obtain ⟨_, ⟨_, ⟨e', he', rfl⟩, _, ⟨⟩, rfl⟩, rfl⟩ := hi
     cases hE

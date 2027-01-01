@@ -3239,6 +3239,8 @@ end StringsToSmt
                        .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
                        .opsCoreOrMonotyped, .triggerOpsInTriggers]
   establishes := factSet![]
+  -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites the condition of each
+  -- assertion, keeping its kind.
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                         .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment,
                         .noBetaRedexes, .noLambdas, .noPrecondsFromFuncs, .noNondetGuards,
@@ -3246,7 +3248,7 @@ end StringsToSmt
                         .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                         .exitsCovered, .armsHaveObligations, .noCFGCycles, .closedFunctionBodies,
                         .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
-                        .triggerOpsInTriggers]
+                        .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 end Core
 

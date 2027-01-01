@@ -10,12 +10,10 @@ public import StrataLaurel.Implementation.DropDeadCode
 public import StrataLaurel.Implementation.CopyMutatedInputs
 public import StrataCortex.Implementation.Pipeline
 public import Strata.Languages.Cortex.Interpreter
-public import Strata.Languages.Cortex.DirectInterpreter
 public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Cortex.Cleanup
 public import Strata.Languages.Cortex.LowerDispatch
 public import Strata.Languages.Cortex.LowerGlobals
-public import Strata.Languages.Cortex.FieldCasts
 
 namespace Cortex
 
@@ -33,8 +31,6 @@ def cortexStopMessage : StopReason → String
   | .lowering msg => s!"lowering: {msg}"
   | .typeError msg => s!"type error: {msg}"
   | .notLowered c => s!"`{c}` was not lowered"
-  | .exceptionsUnsupported => "exceptions are not supported"
-  | .inoutArgumentMismatch n => s!"call of {n}: an inout argument is not the variable its result is assigned to"
   | .procedureWithoutBody n => s!"entry procedure {n} has no body"
   | .callWithoutBody n => s!"a call to '{n}', which has no body to run"
   | .invalidDatatypes msg => s!"invalid datatypes: {msg}"
@@ -52,6 +48,7 @@ def cortexStopMessage : StopReason → String
     s!"no-model: the field {f.owner}.{f.field} is read before it is written, and its type has no default value"
   | .noDefault msg => s!"allocation: {msg}"
   | .implementationDefined w => s!"implementation-defined: {w}"
+  | .raised _ _ => "uncaught exception"
   | .at _ r => cortexStopMessage r
 
 /-- Where a run stopped (`StopReason.locate`), when that has a source location. -/
@@ -112,31 +109,33 @@ def InterpretOutcome.outcome (o : InterpretOutcome) : RunOutcome :=
   else .passed
 
 /-- Run every `entry` procedure of `m` on the Cortex interpreter, after the
-cleanup passes and the lowerings of `Cortex.Interp.lower`, giving
-each procedure and each call `fuel` steps. With `cleanup := false` the cleanup
-passes are skipped, for comparing the two runs. The error is the reason a pass
-rejected the program. -/
+cleanup passes, giving each procedure and each call `fuel` steps. With
+`cleanup := false` the cleanup passes are skipped, for comparing the two runs.
+The program is prepared once (`prepare`), not once per entry procedure. A program that `prepare`
+rejects is not run: its reason is the error of each entry procedure, but for a time binder that the run does not
+evaluate, which is the error. The error is the reason a pass rejected the program, or `prepare` one without an
+entry procedure. -/
 def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
     Except String InterpretOutcome := do
   let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
-  let entries := m.procedures.filter isEntry
-  let prepared ← match prepare m with
-    | .ok m => pure (some m)
+  let pre ← match prepare m with
+    | .ok pre => pure pre
     | .error (.lowering e) => throw s!"lowering: {e}"
-    | .error _ => pure none
+    | .error e =>
+      let entries := m.procedures.filter isEntry
+      if entries.isEmpty then throw (cortexStopMessage e)
+      return { errors := (entries.map fun p => (p.name, cortexStopMessage e)).eraseDups.toArray }
+  let m := pre.prog
+  let entries := m.procedures.filter isEntry
   let mut out : Array Message := #[]
   let mut errors : Array (String × String) := #[]
   let mut failed : Array String := #[]
   let mut stops : Array String := #[]
-  let unspecified := prepared.any hasOpaqueValues
+  let unspecified := hasOpaqueValues m
   for p in entries do
     let (result, trace) : Except StopReason Config × Trace :=
       if p.body.isNone then (.error (.procedureWithoutBody p.name), []) else
-      match prepared with
-      | some m => runPreparedTraced m fuel p.name
-      | none => match runEntry m fuel p with
-        | .ok r => (.ok r.final, r.trace)
-        | .error e => (.error e, [])
+      runPrepared pre fuel p.name
     let (result, trace) := if unspecified then stopAtUndecidedAssumption result trace else (result, trace)
     let checks := classify trace
     if let .error e := result then
@@ -186,91 +185,6 @@ def interpretProgram (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool 
     if stopped then
       stops := stops.push p.name
   return { diagnostics := out.toList.eraseDups.toArray, failed, stops, errors := errors.toList.eraseDups.toArray }
-
-def directStopMessage : DirectInterp.StopReason → String
-  | .fuelExhausted => "out of fuel"
-  | .noChoice => "no value to choose"
-  | .missingBlock l => s!"missing block {l}"
-  | .expressionDidNotEvaluate => "an expression did not evaluate"
-  | .expressionWasNotBoolean => "a branch condition was not a Boolean"
-  | .unknownProcedure n => s!"unknown procedure {n}"
-  | .procedureWithoutBody n => s!"entry procedure {n} has no body"
-  | .unknownComposite n => s!"unknown composite {n}"
-  | .unknownField f => s!"unknown field {f.owner}.{f.field}"
-  | .notAReference => "not a reference"
-  | .unsupportedLocation => "a field or element location reached the interpreter"
-  | .danglingReference => "dangling reference"
-  | .missingObjectField f => s!"object has no field {f.owner}.{f.field}"
-  | .illTypedValue => "ill-typed value"
-  | .notAValue => "not a value"
-  | .undefinedVariable => "undefined variable"
-  | .variableAlreadyDefined => "variable already defined"
-  | .variableNotDefined => "variable not defined"
-  | .arityMismatch => "arity mismatch"
-  | .aliasedResults => "aliased call results"
-  | .exceptionWithoutType => "thrown value has no runtime type"
-  | .calleeDidNotTerminate n => s!"callee {n} did not terminate"
-  | .invalidDatatypes msg => s!"invalid datatypes: {msg}"
-  | .notAnArray => "not an array"
-  | .negativeArrayLength n => s!"array length {n} is negative"
-  | .arrayLengthOverLimit n limit => s!"array length {n} is over the interpreter's limit of {limit}"
-  | .indexOutOfRange i n => s!"index {i} is out of range for an array of length {n}"
-  | .elementTypeMismatch t a =>
-    s!"array type {Std.format a} is not a subtype of (Array {Std.format (t : Lambda.LTy)})"
-  | .elementNotAReference a => s!"the elements of array type {Std.format a} are not references"
-  | .unsupported what => s!"`{what}` is not supported"
-  | .at _ r => directStopMessage r
-
-/-- Where a run of the direct interpreter stopped (`DirectInterp.StopReason.locate`), when that has a source
-location. -/
-def directStopLocation : DirectInterp.StopReason → Option Strata.FileRange
-  | .at md _ => Imperative.getFileRange md
-  | _ => none
-
-/-- Run every `entry` procedure of `m` on the direct Cortex interpreter (`Cortex.DirectInterp`),
-after the cleanup, LowerDispatch, LowerGlobals, the split of a `new` with initializers into its
-allocation and its field writes (`splitNews`), FieldCasts, the witness writes of constrained
-fields (`withWitnessWrites`) and LowerCTE: a debugging aid, to compare with `interpretProgram`.
-The route differs from `interpretProgram`'s: `LowerGlobals` runs before `FieldCasts`, LowerCTE
-is `runWith true` instead of `runTests`, there is no `noObjectPass` (the direct interpreter has
-its own value for no object), and no shared pass runs beyond the cleanup and LowerDispatch. The
-run takes the names of the globals before LowerGlobals, so that a call that raises gives the
-caller back the callee's global writes (`DirectInterp.callProc`). -/
-def interpretProgramDirect (m : Cortex.UnorderedProgram) (fuel : Nat) (cleanup : Bool := true) :
-    Except String InterpretOutcome := do
-  let m ← if cleanup then (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}") else pure m
-  let lowered := m.globals.map Prod.fst
-  let m ← (Cortex.LowerDispatch.run m >>= Cortex.LowerGlobals.run >>= Cortex.splitNews
-    >>= Cortex.FieldCasts.run
-    >>= (pure <| Cortex.withWitnessWrites ·) >>= Cortex.LowerCTE.runWith true).mapError
-    (s!"lowering: {·}")
-  let mut out : Array Message := #[]
-  let mut errors : Array (String × String) := #[]
-  for p in m.procedures do
-    unless DirectInterp.isEntry p do continue
-    match DirectInterp.runEntry m lowered fuel p with
-    | .error e =>
-      errors := errors.push (p.name, directStopMessage e)
-      -- An interpreter error is also reported where it happened, when that has a source range.
-      if let some fr := directStopLocation e then
-        out := out.push (Message.withRange fr s!"the interpreter fails here: {directStopMessage e}")
-    | .ok (final, trace) =>
-      if DirectInterp.unevaluated trace > 0 then
-        errors := errors.push (p.name, "an assertion could not be evaluated")
-      let escaped := match final with
-        | .raised ρ v md =>
-          let fallback := match dynType ρ.heap v with
-            | some ty => s!"uncaught exception '{Std.format ty}' is not thrown"
-            | none => "uncaught exception is not thrown"
-          [(md, ((md : Cortex.MD).getPropertySummary).getD fallback)]
-        | _ => []
-      -- A failure without a source range cannot be reported where it is, and dropping it would end the run as a pass:
-      -- it ends the entry as an error.
-      for (md, summary) in DirectInterp.failures trace ++ escaped do
-        match Imperative.getFileRange md with
-        | some fr => out := out.push (Message.withRange fr s!"{summary} does not hold")
-        | none => errors := errors.push (p.name, s!"{summary} does not hold, at a check with no source location")
-  return { diagnostics := out.toList.eraseDups.toArray, errors := errors.toList.eraseDups.toArray }
 
 def laurelToCortexForRun (program : LaurelProgram)
     (options : LaurelTranslateOptions := {}) (reachableOnly : Bool := true) :
@@ -324,6 +238,35 @@ def interpretLaurel (program : LaurelProgram) (fuel : Nat := 10000) :
     let errors := outcome.errors.toList.map fun (name, reason) => s!"'{name}': {reason}"
     return .error s!"{String.intercalate "; " errors} (diagnostics: {outcome.diagnostics.toList.map (·.message)})"
 
+/-- The options `verifyLaurel` verifies with: `options`, with Core's path explorer
+(`--vcgen symexec`) as the verification condition generator. -/
+def laurelVerifyOptions (options : LaurelVerifyOptions) : _root_.Core.VerifyOptions :=
+  { options.verifyOptions with vcgen := .symexec .default }
+
+/-- Verify a Laurel program through Cortex: translate every procedure to Cortex, lower the
+program to Core and verify the Core program with Core's path explorer, which cuts each loop at
+its header using the loop's invariants. The warnings of the translation to Cortex come with the
+outcome, also when the outcome is an error, which names the step that rejected the program. -/
+def verifyLaurel (program : LaurelProgram) (options : LaurelVerifyOptions) :
+    IO (List String × Except String _root_.Core.VCResults) := do
+  let (m, warnings) ← match laurelToCortexForCore program options.translateOptions (reachableOnly := false) with
+    | .ok r => pure r
+    | .error msg => return ([], .error msg)
+  let coreProgram ← match toCoreProgram m with
+    | .ok c => pure c
+    | .error e => return (warnings, .error s!"Cortex lowering failed: {e}")
+  IO.FS.withTempDir fun dir => do
+    match ← (_root_.Core.verify coreProgram dir (laurelVerifyOptions options)).toBaseIO with
+    | .ok r => pure (warnings, .ok r)
+    | .error e => pure (warnings, .error s!"Core verification failed: {e}")
+
+/-- The diagnostics of the results of `verifyLaurel`: one for each part of a goal that does not
+pass. -/
+def verifyLaurelMessages (options : LaurelVerifyOptions) (results : _root_.Core.VCResults) :
+    Array Message :=
+  let phases := _root_.Core.coreAbstractedPhases (options := laurelVerifyOptions options)
+  (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
+
 /-- Run the `entry` procedures of a wire program on the Cortex interpreter, as
 `interpretProgram` does. The error is the reason the wire program is not a
 Cortex program. -/
@@ -332,15 +275,14 @@ def interpretWire (program : Wire.Program) (fuel : Nat) : Except String Interpre
   interpretProgram m fuel
 
 /-- Check a wire program without running it or translating it to Core: translate it to
-Cortex, lower it as `interpretProgram` does and type-check the Cortex program. For a consumer
+Cortex, clean it up as `interpretProgram` does and type-check the Cortex program. For a consumer
 of the Cortex program, which accepts what the route to Core does not, such as arrays. The error
 names the step that rejected the program. -/
 def typeCheckWire (program : Wire.Program) : Except String Unit := do
   let m ← (wireToCortexForRun program).mapError (s!"invalid Cortex program: {·}")
   let m ← (Cortex.Cleanup.run m).mapError (s!"Cleanup: {·}")
-  match prepare m with
+  match checkProgram m with
   | .ok _ => pure ()
-  | .error (.lowering e) => throw s!"lowering: {e}"
   | .error (.typeError e) => throw s!"Cortex type checking failed: {e}"
   | .error e => throw (cortexStopMessage e)
 

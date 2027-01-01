@@ -35,6 +35,7 @@ procedure calleeTypeVariableInASlot()
 {
   w(1, true)
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression mapConst<int>($MapAbsent) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- The same under `--incremental`: the true assertion is checked first on the solver, which then
@@ -62,4 +63,5 @@ procedure calleeTypeVariableInASlot()
 {
   w(1, true)
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression mapConst<int>($MapAbsent) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end

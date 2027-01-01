@@ -37,6 +37,7 @@ procedure throwsCallResult() returns (r: int) opaque
   };
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 -- (1b) An unannotated local is typed from its initializer, so `var e := 7; throw e`
@@ -55,6 +56,7 @@ procedure throwsInferredLocal() returns (r: int) opaque
   };
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 -- (2) A `throw` of a field read is typed from the field.
@@ -72,6 +74,7 @@ procedure throwsFieldRead(b: Box) returns (r: int) opaque
   };
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 -- (3) A body that throws only a value of unknown type does throw, so discarding its handler
@@ -90,4 +93,8 @@ procedure throwsHole(k: bool) returns (out: int) throws (e: Err) opaque ensures 
     out := 2
   }
 };
+// current cortex-resolve: missing L5 error: the `catch` binding of this `try` cannot be typed: the body throws a value of unknown type
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support a non-composite thrown value
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
 #end

@@ -63,6 +63,7 @@ procedure contains(key: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, roo
   };
   r := found
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -123,4 +124,5 @@ procedure contains(key: Sequence<int>, lf: Sequence<int>, rt: Sequence<int>, roo
   };
   r := found
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'inTree' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'bst' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

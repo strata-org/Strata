@@ -3544,6 +3544,15 @@ theorem Stmt.allSubstmts_of2 {f g h : Stmt P C → Bool}
     exact ⟨hfg _ hf.1 hg.1, Block.allSubstmts_of2 hfg body hf.2 hg.2⟩
 end
 
+/-- Every command of a concatenation satisfies `Q` when every command of each part does. -/
+theorem Block.allCmds_append_true {Q : C → Bool} :
+    ∀ {a b : List (Stmt P C)}, Block.allCmds Q a = true → Block.allCmds Q b = true →
+      Block.allCmds Q (a ++ b) = true
+  | [], _, _, hb => hb
+  | _ :: _, _, ha, hb => by
+    simp only [Block.allCmds, Bool.and_eq_true, List.cons_append] at ha ⊢
+    exact ⟨ha.1, Block.allCmds_append_true ha.2 hb⟩
+
 end -- public section
 
 end Imperative

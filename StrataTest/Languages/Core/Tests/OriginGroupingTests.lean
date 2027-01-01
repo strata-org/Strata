@@ -148,6 +148,10 @@ procedure caller(n : int) {
 #guard_msgs in
 #eval return showLines (← verifiedWith inlineLivePgm [Strata.Core.passInlineAll]
   { quietOptions with strictCoverage := true })
+/-- info: "live: ✅ pass" -/
+#guard_msgs in
+#eval return showLines (← verifiedWith inlineLivePgm [Strata.Core.passInlineAll]
+  { quietOptions with strictCoverage := true, vcgen := .symexec default })
 
 private def coverInlPgm : StrataDDM.Program :=
 #strata

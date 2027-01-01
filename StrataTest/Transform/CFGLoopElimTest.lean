@@ -1214,8 +1214,8 @@ and `--vcgen symexec` runs it after the procedure filter and before call elimina
 #guard Strata.Core.passCFGLoopElim.phase.name == "cfgLoopElim"
 #guard ((Core.transformPipelinePhases
     { Core.VerifyOptions.default with vcgen := .symexec .always }).map
-      (·.phase.name)).take 4 ==
-  ["typeCheck", "eraseAscriptions", "cfgLoopElim", "callElim"]
+      (·.phase.name)).take 5 ==
+  ["typeCheck", "desugarAsserts", "eraseAscriptions", "cfgLoopElim", "callElim"]
 #guard !((Core.transformPipelinePhases).any (·.phase.name == "cfgLoopElim"))
 
 -- `strata transform` type-checks before every pass.

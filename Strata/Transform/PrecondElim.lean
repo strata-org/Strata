@@ -39,7 +39,8 @@ in place of its lemmas.
 3. For function declarations, well-formedness lemmas also state the
 preconditions of any partial functions called within the body.
 4. For a recursive function `f` with preconditions `pre`, it declares a fresh
-function `f$unguarded` without a body and guards `f`'s body:
+function `f$unguarded` without a body, its declaration marked with `generatedMark`, and guards
+`f`'s body:
 `if pre(x̄) then body else f$unguarded(x̄)` (`guardRecBody`). When evaluating
 `pre` can unfold `f` again (`guardUnfoldsItself`), the guard is
 `forall _ : bool :: pre(x̄)` (`lazyGuard`), which denotes `pre(x̄)` (`lazyGuard_denote`) and
@@ -181,7 +182,8 @@ private def insertedCheckKey (p : Program) : Imperative.MetaDataElem.Field Expre
   let used := bodyVarKeys p
   .var ⟨Strata.Name.freshNameBy used.contains used.size "precondElim inserted check", ()⟩
 
-/-- The phase name the checks `precondElim` adds are marked with (`MetaData.markGenerated`):
+/-- The phase name the checks `precondElim` adds, and the declarations of the functions
+    `f$unguarded` it adds, are marked with (`MetaData.markGenerated`):
     their origin map reports them on lines of their own (`generatedByMark`). -/
 @[expose] def generatedMark : String := "precondElim"
 
@@ -657,17 +659,31 @@ def guardRecBody (lazy : Expression.Expr → Bool) (name : String) (func : Funct
 
 /-! ## Statement transformation -/
 
+/-- The label and condition of a `check`. -/
+def checkOf? : Statement → Option (String × Expression.Expr)
+  | .cmd (.cmd (.check l e _)) => some (l, e)
+  | _ => none
+
+/-- Whether `s` is an `assume` of the label and condition `afterCheck` gives. -/
+def assumesChecked (s : Statement) (afterCheck : Option (String × Expression.Expr)) : Bool :=
+  match s, afterCheck with
+  | .cmd (.cmd (.assume l e _)), some (l', e') => l == l' && e == e'
+  | _, _ => false
+
 mutual
 /-- Eliminate function preconditions from blocks, marking each assertion added
-  with `mark`. -/
+  with `mark`. An `assume` right after a `check` of the same label and condition, as
+  `desugarAsserts` leaves an `assert`, gets no assertions: the `check` has them. `afterCheck`
+  says that the first statement follows such a `check`. -/
 def transformStmts (mark : Imperative.MetaDataElem.Field Expression) (tyTaken : Std.HashSet String)
-    (ss : List Statement)
+    (ss : List Statement) (afterCheck : Option (String × Expression.Expr) := none)
     : CoreTransformM (Bool × List Statement) :=
   match ss with
   | [] => return (false, [])
   | s :: rest => do
-    let (changed, s') ← transformStmt mark tyTaken s
-    let (changed', rest') ← transformStmts mark tyTaken rest
+    let (changed, s') ← (if assumesChecked s afterCheck then pure (false, [s])
+      else transformStmt mark tyTaken s)
+    let (changed', rest') ← transformStmts mark tyTaken rest (checkOf? s)
     return (changed || changed', s' ++ rest')
   termination_by Imperative.Block.sizeOf ss
   decreasing_by all_goals term_by_mem
@@ -964,7 +980,8 @@ where
           | some (u, func') => ((some u, func') :: gs, t.insert name)
           | none => ((none, func) :: gs, t)
         taken := taken''
-        let unguarded := revGuarded.reverse.filterMap (·.1) |>.map (Decl.func · md)
+        let unguarded := revGuarded.reverse.filterMap (·.1) |>.map fun u =>
+          Decl.func u (md.markGenerated generatedMark)
         let guarded := revGuarded.reverse.map (·.2)
         let funcs' := (guarded.zip wfDeclss).map fun (func, wfDecls) =>
           { func with preconditions := [],
@@ -1034,13 +1051,16 @@ def precondElimPipelinePhase (contractWF : ContractWFMode := .lemmas) : Pipeline
   modelPreservingPipelinePhase "precondElim" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (establishes := factSet![.noPrecondsFromFuncs, .precondObligationsEmitted])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: the preconditions it
+    -- inserts are `check`s. Proved outside the contract (`precondElim_keeps_noAsserts`,
+    -- `Strata/Transform/PhaseTransportNoAssertsPrecondElim.lean`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noNondetGuards,
                          .noProcedureContracts,
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .exitsCovered,
                          .noCFGCycles, .opsResolved, .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     (origin := some (generatedByMark PrecondElim.generatedMark))
     -- The preconditions instantiated at calls name the callee's type parameters that a call
     -- does not determine with `Lambda.precondTyVarPrefix`, apart from the program's names when

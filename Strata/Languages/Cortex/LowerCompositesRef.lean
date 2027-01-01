@@ -7,6 +7,8 @@ module
 
 public import Strata.Languages.Cortex.LowerComposites
 public import Strata.Languages.Cortex.CollapseNullable
+import Strata.Languages.Cortex.HeapProps
+import all Strata.Languages.Cortex.LowerComposites
 
 /-! # Class values over an abstract sort with a tag
 
@@ -20,9 +22,22 @@ the heap API they have the names of Core's heap API (`heapApiPass`): `Tag`, `C$T
 a program that declares or uses a name of the internal vocabulary (`isInternalName`): front ends
 must not use these names.
 
-- every `$Any…` type becomes `$Composite`;
+- every `$Any…` type becomes `$Composite`, except, on the route over the heap API, inside an array
+  type, which keeps the element type it has in the source (`keepArrays`), so that distinct array
+  types keep distinct tags;
 - every class `C` becomes the constrained type `{o : $Composite | $Composite.tag(o) ∈
   subclasses(C)}`: the tag of `o` is the tag of a subtype of `C`, a class or an array type;
+- every nullable reference type `NullableRef<C>` at a class `C` becomes the constrained type
+  `NullableRef$C = {n : NullableRef<$Composite> | isNull(n) || $Composite.tag(value!(n)) ∈
+  subclasses(C)}` (`nullableConstraint`): the reference is null or holds an object of a subtype
+  of `C`. Like a class constraint it is free: assumed where a value of the type enters, never
+  asserted, since the front end states the type of each reference. Its `component` is `C`, so an
+  `Array<NullableRef<C>>` is a subtype of `Array<NullableRef<D>>` when `C` is a subtype of `D`
+  and arrays are covariant; its witness is `Null()`. Likewise `NullableRef<A>` at an array type
+  `A` becomes `NullableRef$Array$…` (the name `mangledName` gives `A`), whose payload is an array
+  of a subtype of `A`. A payload that is neither, `NullableRef<int>` say, stays a datatype
+  instance. On the route over the heap API a `NullableRef<C>` inside an array type stays, like
+  every type there (`keepArrays`);
 - every array type `Array<T>` of the program gets the constrained type `Array$…`, the name
   `conTyName?` gives it, `{o : $Composite | $Composite.tag(o) ∈ subtypes(Array<T>)}`: the tag of
   `o` is the tag of an array type of the program that is a subtype of `Array<T>`
@@ -74,22 +89,88 @@ structure Vocab where
 def internal : Vocab := ⟨tagTy, tagName, compositeTagName⟩
 
 /-- The final element type, on the route over the heap API, of the element type `t` of an array
-type of `p`: `NullableRef` at a reference payload becomes `Ref` (`lowerNullable`) and `$Composite`
-becomes `Ref` (`ExposeRef`). -/
+type of `p`, were the passes to rewrite element types: `NullableRef` at a reference payload
+becomes `Ref` (`lowerNullable`) and `$Composite` becomes `Ref` (`ExposeRef`). The route does not
+name tags by it: the passes keep the element types of array types (`keepArrays`). -/
 def heapApiElemTy (p : UnorderedProgram) (t : LMonoTy) : LMonoTy :=
   mapMonoTy (fun n => if n == compositeTy then some (tcon "Ref") else none)
     (CollapseNullable.collapseTy p (tcon "Ref") t)
 
-/-- The names of Core's heap API, on the route over it, for the program `p` whose array types are
+mutual
+/-- `t` with each type `u` that is no array type and lies in no array type replaced by `r u` when
+that is defined, the outer types first: an array type is kept whole. On the route over the heap
+API the passes that rewrite types (`run`, `lowerNullable`) rewrite them so, and so keep the element
+type that each array type has in the source, until `dropArrayTypesToRef` makes it `Ref`. The tag
+of an array type is named after that element type (`heapApiVocab`), as the relation names the tag
+of a new array (`Sem.arrayTagT`), so that `Array<NullableRef<$AnyFoo>>` and
+`Array<NullableRef<$AnyBar>>`, or `Array<NullableRef<A>>` and `Array<NullableRef<B>>`, keep
+distinct tags. -/
+def keepArrays (r : LMonoTy → Option LMonoTy) : LMonoTy → LMonoTy
+  | t@(.tcons n args) =>
+    if (arrayElem? t).isSome then t else (r t).getD (.tcons n (keepArraysList r args))
+  | t => t
+
+/-- `keepArrays` on each type of a list. -/
+def keepArraysList (r : LMonoTy → Option LMonoTy) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => keepArrays r t :: keepArraysList r ts
+end
+
+/-- The names of Core's heap API, on the route over it, for a program whose array types are
 `arrays`: the sort `Tag`, the tag constant `C$Tag` of a class `C` (`Sem.tagConst`), and the tag
-constant `Sem.arrayTagName e` of an array type whose final element type is `e`
-(`heapApiElemTy`), the tag the relation gives a new array of `e`; and `Composite.tag`, the tag
-of a class value (`Sem.tagOfT`), which `ExposeRef` renames `Ref.tag`. Array types with one final
-element type share one tag constant. -/
-def heapApiVocab (p : UnorderedProgram) (arrays : List LMonoTy) : Vocab :=
+constant `Sem.arrayTagName e` of the array type `Array<e>` named `c` (`arrayTag`), the tag the
+relation gives a new array of `e` (`Sem.arrayTagT`); and `Composite.tag`, the tag of a class
+value (`Sem.tagOfT`), which `ExposeRef` renames `Ref.tag`. The program is not read. Distinct array
+types of `arrays` have distinct tag constants (`heapApiVocab_arrayTag_inj`), and none is that of a
+class (`heapApiVocab_arrayTag_ne`). -/
+def heapApiVocab (_p : UnorderedProgram) (arrays : List LMonoTy) : Vocab :=
   ⟨"Tag", fun c => match (arrays.find? (arrayTag · == c)).bind arrayElem? with
-    | some e => Sem.arrayTagName (heapApiElemTy p e)
+    | some e => Sem.arrayTagName e
     | none => s!"{c}$Tag", "Composite.tag"⟩
+
+/-- A type with the element type `e` is `Array<e>`. -/
+private theorem eq_arrayTy {a e : LMonoTy} (h : arrayElem? a = some e) : a = arrayTy e := by
+  unfold arrayElem? at h
+  split at h <;> simp_all [arrayTy]
+
+/-- Distinct array types have distinct names `arrayTag` (`Sem.mangle_array_inj`). -/
+theorem arrayTag_inj {a b : LMonoTy} (ha : (arrayElem? a).isSome) (hb : (arrayElem? b).isSome)
+    (h : arrayTag a = arrayTag b) : a = b := by
+  obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 ha
+  obtain ⟨f, hf⟩ := Option.isSome_iff_exists.1 hb
+  rw [eq_arrayTy he, eq_arrayTy hf] at h ⊢
+  rw [Sem.mangle_array_inj (x := e) (y := f) (by simpa [arrayTag, arrayTy] using h)]
+
+/-- The array type of a list `arrays` of array types that `heapApiVocab` finds by the name of an
+array type `a` of `arrays` is `a` (`arrayTag_inj`). -/
+private theorem find?_arrayTag {arrays : List LMonoTy}
+    (hs : ∀ x ∈ arrays, (arrayElem? x).isSome) {a : LMonoTy} (ha : a ∈ arrays) :
+    arrays.find? (arrayTag · == arrayTag a) = some a := by
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
+    ((List.find?_isSome (p := (arrayTag · == arrayTag a))).2 ⟨a, ha, beq_self_eq_true _⟩)
+  have hm := List.mem_of_find?_eq_some hx
+  rw [hx, arrayTag_inj (hs x hm) (hs a ha) (by simpa using List.find?_some hx)]
+
+/-- Two array types of a list `arrays` of array types with one tag constant on the route over the
+heap API (`heapApiVocab`) are equal. -/
+theorem heapApiVocab_arrayTag_inj {p : UnorderedProgram} {arrays : List LMonoTy}
+    (hs : ∀ x ∈ arrays, (arrayElem? x).isSome) {a b e f : LMonoTy} (ha : a ∈ arrays)
+    (hb : b ∈ arrays) (he : arrayElem? a = some e) (hf : arrayElem? b = some f)
+    (hk : (heapApiVocab p arrays).tagName (arrayTag a) =
+      (heapApiVocab p arrays).tagName (arrayTag b)) : a = b := by
+  simp only [heapApiVocab, find?_arrayTag hs ha, find?_arrayTag hs hb, Option.bind_some, he, hf]
+    at hk
+  rw [eq_arrayTy he, eq_arrayTy hf, Sem.arrayTagName_inj hk]
+
+/-- The tag constant of an array type of a list `arrays` of array types on the route over the
+heap API (`heapApiVocab`) is not that of a name `c` of no array type of `arrays`, such as a
+class. -/
+theorem heapApiVocab_arrayTag_ne {p : UnorderedProgram} {arrays : List LMonoTy}
+    (hs : ∀ x ∈ arrays, (arrayElem? x).isSome) {a e : LMonoTy} {c : TypeName} (ha : a ∈ arrays)
+    (he : arrayElem? a = some e) (hc : arrays.find? (arrayTag · == c) = none) :
+    (heapApiVocab p arrays).tagName (arrayTag a) ≠ (heapApiVocab p arrays).tagName c := by
+  simp only [heapApiVocab, find?_arrayTag hs ha, hc, Option.bind_some, Option.bind_none, he]
+  exact Sem.arrayTagName_ne_tagName e c
 
 /-- A typed operator of the internal vocabulary. -/
 def typedOp (name : String) (ty : LMonoTy) : Expr :=
@@ -223,13 +304,9 @@ def arrayConstraint (p : UnorderedProgram) (arrays : List LMonoTy) (v : Vocab) (
 /-- `p`, the output of a pass that maps the types of its input by `m`, with the constrained type
 of each array type `a` of `arrays` (the array types of the input) moved to `m a`: it is renamed
 `mangledName (m a)`, the name `conTyName?` gives `m a`. Array types that `m` maps to one type get
-one constrained type, the disjunction of their constraints; their tag constant is already one
-(`heapApiVocab`). On the route over the heap API, `lowerNullable` maps the
-array types `Array<NullableRef<A>>` and `Array<NullableRef<B>>` of the generic `NullableRef` to one
-type, which only Laurel programs have (the Java front end's `NullableRef` is monomorphic). Their
-merged tags are observable only by a type test of an array type or a component test, which no
-Laurel program states: the Laurel front end refuses a type test or a cast against a type that is
-not a class (`FromLaurel`, `.IsType`, `.AsType`), and emits no component test. -/
+one constrained type, the disjunction of their constraints. On the route over the heap API the
+passes keep every array type whole (`keepArrays`), so `m` maps each one to itself, and no two
+array types share a name (`arrayTag_inj`): no constrained type moves or merges there. -/
 def moveArrayVocab (arrays : List LMonoTy) (m : LMonoTy → LMonoTy) (p : UnorderedProgram) :
     UnorderedProgram :=
   let cs := p.constrained.map fun c =>
@@ -361,26 +438,170 @@ def refuseInternalNames (p : UnorderedProgram) : Except String Unit := do
   if let some n := (ProgramNames.usedOps p).find? (isTagCtorName p) then refuse "uses" n
 
 
+/-- The name of the constrained type of `NullableRef<T>` at the payload `T`, a class or an array
+type: `NullableRef$C` at the class `C`, `NullableRef$Array$…` at an array type (`mangledName`).
+The prefix `NullableRef$` is reserved for these names (`isNullableTyName`). -/
+def nullableTyName (t : LMonoTy) : String := s!"{Sem.nullableName}${mangledName t}"
+
+/-- The name `n` has the prefix `NullableRef$` of the constrained types of `nullableTyName`. -/
+def isNullableTyName (n : String) : Bool := n.startsWith s!"{Sem.nullableName}$"
+
+/-- The nullable reference type `NullableRef<$Composite>`, the base of the constrained type of
+each `NullableRef<C>`, and the type of its testers and destructors once the classes are erased. -/
+def nullableBaseTy : LMonoTy := .tcons Sem.nullableName [tcon compositeTy]
+
+/-- `t` is a payload that `NullableRef<t>` constrains: a class of `p` or an array type. -/
+def isNullablePayload (p : UnorderedProgram) : LMonoTy → Bool
+  | .tcons c [] => Sem.isClassName p c
+  | t => (arrayElem? t).isSome
+
+mutual
+/-- `t` with every `NullableRef<T>` at a payload `T` (`isNullablePayload`, of `T` once rewritten
+itself) that `ok` accepts made the constrained type `nullableTyName T`, innermost first. With
+`keepArrays`, as on the route over the heap API, an array type is kept whole
+(`LowerCompositesRef.keepArrays`): a payload that is an array type is the source array type. -/
+def lowerNullableTy (p : UnorderedProgram) (ok : LMonoTy → Bool) (keepArrays : Bool) :
+    LMonoTy → LMonoTy
+  | t@(.tcons n args) =>
+    if keepArrays && (arrayElem? t).isSome then t else
+    let args := lowerNullableTyList p ok keepArrays args
+    match n == Sem.nullableName, args with
+    | true, [t] => if isNullablePayload p t && ok t then tcon (nullableTyName t) else .tcons n args
+    | _, _ => .tcons n args
+  | t => t
+
+/-- `lowerNullableTy` on each type of a list. -/
+def lowerNullableTyList (p : UnorderedProgram) (ok : LMonoTy → Bool) (keepArrays : Bool) :
+    List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => lowerNullableTy p ok keepArrays t :: lowerNullableTyList p ok keepArrays ts
+end
+
+mutual
+/-- The payloads of the types `NullableRef<T>` that `t` mentions, `t` itself included, that
+`lowerNullableTy` (with `keepArrays`) constrains, each as it rewrites it: with `keepArrays`, none
+inside an array type. -/
+def nullablePayloadsIn (p : UnorderedProgram) (keepArrays : Bool) : LMonoTy → List LMonoTy
+  | t@(.tcons n args) =>
+    if keepArrays && (arrayElem? t).isSome then [] else
+    nullablePayloadsInList p keepArrays args ++
+    (match n == Sem.nullableName, args with
+      | true, [t] =>
+        let t := lowerNullableTy p (fun _ => true) keepArrays t
+        if isNullablePayload p t then [t] else []
+      | _, _ => [])
+  | _ => []
+
+/-- `nullablePayloadsIn` on each type of a list. -/
+def nullablePayloadsInList (p : UnorderedProgram) (keepArrays : Bool) : List LMonoTy → List LMonoTy
+  | [] => []
+  | t :: ts => nullablePayloadsIn p keepArrays t ++ nullablePayloadsInList p keepArrays ts
+end
+
+/-- The payloads `T` such that `p` declares something of the type `NullableRef<T>` (a field, a
+constrained type, a datatype, a function, a global, a parameter or a command) and
+`lowerNullableTy` (with `keepArrays`) constrains it, each once: the classes in the order of
+`p.composites`, then the array types in the order of their first mention. A `NullableRef<T>`
+written only inside an expression (a binder of a quantifier, say) does not count, nor, with
+`keepArrays`, one written only as the element type of an array command: `run` leaves it a
+datatype instance. -/
+def nullablePayloads (p : UnorderedProgram) (keepArrays : Bool) : List LMonoTy :=
+  let ty := fun (t : LTy) => match t with | .forAll _ m => nullablePayloadsIn p keepArrays m
+  let params := fun (ps : List (Core.Expression.Ident × LTy)) => ps.flatMap (ty ·.2)
+  let base : Imperative.Cmd CortexExpression → List LMonoTy := fun
+    | .init _ t _ _ => ty t
+    | _ => []
+  -- with `keepArrays` the element types the array commands state are not rewritten (`run` maps
+  -- them by `id`), so they declare no payload
+  let cmd : IRCmd → List LMonoTy := fun
+    | .cmd c => base c
+    | .instanceOf _ _ t _ => ty t
+    | .newArray _ t _ _ | .readElem _ _ _ t _ | .writeElem _ _ _ t _ => if keepArrays then [] else ty t
+    | _ => []
+  let found := p.composites.flatMap (·.fields.flatMap (ty ·.ty)) ++
+    p.constrained.flatMap (fun c =>
+      ty c.base ++ (c.component.map (nullablePayloadsIn p keepArrays)).getD []) ++
+    p.datatypes.flatMap (·.constrs.flatMap (·.args.flatMap (nullablePayloadsIn p keepArrays ·.2))) ++
+    p.functions.flatMap (fun f =>
+      f.inputs.flatMap (nullablePayloadsIn p keepArrays ·.2) ++
+        nullablePayloadsIn p keepArrays f.output) ++
+    params p.globals ++ p.globalInit.flatMap base ++
+    p.procedures.flatMap fun pr =>
+      params pr.inputs ++ params pr.outputs ++
+        (pr.body.map (·.cfg.blocks.flatMap (·.2.cmds.flatMap cmd))).getD []
+  (p.composites.map (tcon ·.name)).filter found.contains ++
+    (found.filter fun t => (arrayElem? t).isSome).eraseDups
+
+/-- The constraint of `NullableRef<T>` on the nullable reference `$nullable`, at the payload `T`,
+a class or an array type: it is `Null`, or the tag of its payload is the tag of a subtype of `T`
+(`tagConstraint` on `value!($nullable)` at a class, `arrayTagConstraint` at an array type).
+`isNull` is the tester of `Null` of the program's `NullableRef` datatype (`isNull` for the Java
+prelude's, `NullableRef..isNull` for Laurel's). -/
+def nullableConstraint (p : UnorderedProgram) (arrays : List LMonoTy)
+    (subs : Std.HashMap TypeName (List TypeName)) (isNull : String) (v : Vocab) (t : LMonoTy) :
+    ConstrainedDecl :=
+  let n : Expr := mkFvar nullableBinder
+  let value := typedCall s!"{Sem.nullableName}..value!" (.arrow nullableBaseTy (tcon compositeTy)) [n]
+  let tag := compositeTagOf value v
+  let ds := match t with
+    | .tcons c [] => descendantsBy p arrays subs c
+    | a => arrayDescendants p arrays a
+  let isT := match ds.map (fun d => (Lambda.LExpr.eq Core.coreLoc tag (tagOf d v) : Expr)) with
+    | [] => ff
+    | e :: es => es.foldl mkOr e
+  { name := nullableTyName t, base := mono nullableBaseTy, binder := ⟨nullableBinder, ()⟩,
+    constraint := mkOr (typedCall isNull (.arrow nullableBaseTy .bool) [n]) isT, free := true,
+    witness := some (typedOp "Null" nullableBaseTy), component := some t }
+where
+  /-- The binder of the constraint. -/
+  nullableBinder : String := "$nullable"
+
 /-- The composite lowering's first half, on a program that passes `refuseInternalNames`: every
 `$Any…` type becomes `$Composite`, every class `C` becomes the constrained type
-`{o : $Composite | $Composite.tag(o) ∈ subclasses(C)}` (`classConstraint`), every array type of
-the program the constrained type of `arrayConstraint`, and the vocabulary `tagDecls` is declared,
-with the internal names (`internal`), or, with `heapApi`, with the names of Core's heap API
-(`heapApiVocab`). It refuses a program that declares a type with a name `Array$…` of such a
-constrained type (`Sem.isArrayName`). -/
+`{o : $Composite | $Composite.tag(o) ∈ subclasses(C)}` (`classConstraint`), every
+`NullableRef<T>` at a class or an array type `T` the constrained type `NullableRef$…` of
+`nullableConstraint`, every array type of the program the constrained type of
+`arrayConstraint`, and the vocabulary `tagDecls` is declared, with the internal names
+(`internal`), or, with `heapApi`, with the names of Core's heap API (`heapApiVocab`). With
+`heapApi`, the `$Any…` and `NullableRef<T>` types inside array types and the element types of
+the array commands stay (`keepArrays`), so that each array type of the output is one of the
+input, named and tagged after its element type there: `Array<NullableRef<$AnyFoo>>` and
+`Array<NullableRef<$AnyBar>>` keep two tags. Distinct array types have distinct names
+(`arrayTag_inj`), so that `Array<A$B>` of a class `A$B` and `Array<A<B>>` keep two constrained
+types and two tags. It refuses a program that declares a type with a name `Array$…` of such a
+constrained type (`Sem.isArrayName`) or `NullableRef$…` (`isNullableTyName`). -/
 def run (p : UnorderedProgram) (heapApi : Bool := false) : Except String UnorderedProgram := do
   refuseInternalNames p
   let tyNames := p.composites.map (·.name) ++ p.constrained.map (·.name) ++
     p.datatypes.map (·.name) ++ p.opaqueTypes.map (·.name)
   if let some n := tyNames.find? Sem.isArrayName then
     throw s!"the prefix `Array$` is reserved for array types: the program declares the type '{n}'"
-  let m := mapMonoTy fun n => if n.startsWith "$Any" then some (tcon compositeTy) else none
-  let q := p.mapMonoTys m
-  let arrays := arrayTypes q
+  if let some n := tyNames.find? isNullableTyName then
+    throw s!"the prefix `NullableRef$` is reserved for nullable reference types: the program \
+      declares the type '{n}'"
+  let any := fun n => if n.startsWith "$Any" then some (tcon compositeTy) else none
+  -- `NullableRef<T>` at a class or an array type `T` becomes `NullableRef$…` where the program's
+  -- `NullableRef` datatype declares `Null`; without the datatype the type has no tester to
+  -- constrain.
+  let hasNull := match p.datatypes.find? (·.name == Sem.nullableName) with
+    | some d => d.constrs.any (·.name.name == "Null")
+    | none => false
+  let payloads := if hasNull then nullablePayloads p heapApi else []
+  let isNull := match p.datatypes.find? (·.name == Sem.nullableName) with
+    | some d => ((d.constrs.find? (·.name.name == "Null")).map (·.testerName)).getD "isNull"
+    | none => "isNull"
+  let nullables := if hasNull then lowerNullableTy p payloads.contains heapApi else id
+  let q := if heapApi then
+      p.mapMonoTys (nullables ∘ keepArrays fun | .tcons n [] => any n | _ => none) (elem := id)
+    else p.mapMonoTys (nullables ∘ mapMonoTy any)
+  -- an array type that is only a payload has left `q`'s types: it keeps its tag and constraint
+  let arrays := (arrayTypes q ++ payloads.filter fun t => (arrayElem? t).isSome).eraseDups
   let v := if heapApi then heapApiVocab q arrays else internal
   let (types, funcs) := tagDecls (p.composites.map (·.name) ++ arrays.map arrayTag) v
+  let subs := subclassesRev p
   pure { q with
-    constrained := p.composites.map (classConstraint p arrays (subclassesRev p) v) ++
+    constrained := p.composites.map (classConstraint p arrays subs v) ++
+      payloads.map (nullableConstraint p arrays subs isNull v) ++
       arrays.map (arrayConstraint p arrays v) ++ q.constrained
     opaqueTypes := types ++ q.opaqueTypes
     functions := funcs ++ q.functions }
@@ -391,16 +612,17 @@ def pass : Pass := Pass.onUnordered "LowerCompositesRef" run
 def heapApiPass : Pass := Pass.onUnordered "LowerCompositesRef" (run · true)
 
 /-- On the route over the heap API, after `HeapExplicit`: the reference vocabulary `refDecls` is
-declared, and `NullableRef<C>` at a class `C` becomes `Ref`. `Null()` becomes `Ref.null`,
+declared, and `NullableRef<C>` at a class `C` becomes `Ref`, except inside an array type, which
+keeps its element type until `dropArrayTypesToRef` (`keepArrays`). `Null()` becomes `Ref.null`,
 `NonNull(o)` becomes `o`, a value of `$Composite`, which `ExposeRef` then makes `Ref`,
 `value!(n)` becomes `$Ref.composite(n)`, not `n`, so that the unwrap of `Null` is an unknown
 reference that is not `Ref.null` (`compositeDecls`), `isNonNull(n)` becomes `!(n == Ref.null)`, `isNull(n)` becomes `n == Ref.null`, and
 `value(n)` becomes `$Ref.value(n)`, which keeps its precondition that `n` is not `Ref.null`
-(`refValueFunc`). The constrained type of an array type whose element type changes moves with it
-(`moveArrayVocab`). -/
+(`refValueFunc`). -/
 def lowerNullable (p : UnorderedProgram) : UnorderedProgram :=
-  let q := CollapseNullable.run p apiRefTy apiNull id refCompositeOf refValueOf
-  let q := moveArrayVocab (arrayTypes p) (CollapseNullable.collapseTy p apiRefTy) q
+  let m := keepArrays fun t => if CollapseNullable.isNullableRef p t then some apiRefTy else none
+  let q := CollapseNullable.runWith p m id apiNull id refCompositeOf refValueOf
+  let q := moveArrayVocab (arrayTypes p) m q
   { q with
     opaqueTypes := refDecls.1 ++ q.opaqueTypes
     functions := refDecls.2 ++ q.functions }

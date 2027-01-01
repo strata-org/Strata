@@ -61,6 +61,8 @@ procedure caller(c: C)
   ensures c#v == old(c#v) + 1
   modifies c
 { c#bump() };
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'bump'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support the frame of procedure 'caller'
 #end
 
 /-! ### `old` of a call to a heap-reading function
@@ -85,6 +87,8 @@ procedure bump(c: C)
   ensures c#v == old(getV(c)) + 1
   modifies c
 { c#v := c#v + 1 };
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support the frame of procedure 'bump'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support a call of procedure 'getV' in a contract has no pure form: its body is not a single returned expression
 #end
 
 /-! ### Heap write performed via `c#f++`
@@ -106,6 +110,7 @@ procedure bumpIncr(c: C)
   ensures c#v == old(c#v) + 1
   modifies c
 { c#v++ };
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'bumpIncr'
 #end
 
 /-! ### Heap write performed via `c#f += e`
@@ -128,6 +133,7 @@ procedure bumpCompound(c: C)
   ensures c#v == old(c#v) + 1
   modifies c
 { c#v += 1 };
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'bumpCompound'
 #end
 
 /-! ### True positive still fires
@@ -144,6 +150,7 @@ procedure pure(x: int) returns (r: int)
   ensures r == old(x)
 //             ^^^^^^ warning: `old(...)` has no effect
 { r := x };
+// current cortex-resolve: missing L4 warning: `old(...)` has no effect
 #end
 
 /-! ### Overloads are distinguished by `uniqueId`, not by name
@@ -168,6 +175,10 @@ procedure caller_int(x: int, c: C) opaque
 //        ^^^^^^^^^^^ warning: `old(...)` has no effect: expression contains no heap reads
   modifies c
 { writer(c) };
+// current cortex-resolve: missing L7 warning: `old(...)` has no effect: expression contains no heap reads
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the frame of procedure 'caller_int'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support a call of procedure 'foo' in a contract has no pure form: its body is not a single returned expression
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'writer'
 #end
 
 /-! ### The heap-reading overload of the same name is *not* warned
@@ -187,4 +198,7 @@ procedure caller_c(c: C) opaque
   ensures old(foo(c)) == foo(c)
   modifies c
 { writer(c) };
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the frame of procedure 'caller_c'
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support a call of procedure 'foo' in a contract has no pure form: its body is not a single returned expression
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'writer'
 #end

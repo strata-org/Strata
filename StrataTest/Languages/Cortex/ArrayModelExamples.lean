@@ -858,7 +858,7 @@ private theorem heapExplicit_ok : (HeapExplicit.run arrVarProg).isOk = true := b
       h₂]
   have hc (Γ : UnorderedProgram) : isCompositeTy Γ (.forAll [] intArr) = true := by
     simp [isCompositeTy, conTyName?, isCompositeName, isArrayName, intArr, arrayTy, mangledName,
-      mangledNames]
+      mangledNames, codedArray, plainTy, mangleAtom, LMonoTy.int]
   unfold run
   dsimp only
   rw [hd, hr, he]

@@ -736,6 +736,8 @@ def Core.lambdaLiftPipelinePhase
   -- annotated types, which the lambda's are, so its free variables are annotated and its types
   -- ground and well kinded; its name is fresh and used at one type; the trigger of its axiom is
   -- in trigger position, and a lambda in a function body becomes a call of that function.
+  -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites expressions and adds
+  -- functions.
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -743,7 +745,7 @@ def Core.lambdaLiftPipelinePhase
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
                        .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                       .triggerOpsInTriggers]
+                       .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 /-- `lambdaLift`, run only on a program it has work to do on: a lambda or a partial
     application the back end would read, or an obligation whose models may be spurious

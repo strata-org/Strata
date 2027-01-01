@@ -458,7 +458,8 @@ theorem stepCmd_call_complete (obs : InterpObs P m)
   · obtain ⟨i, rfl⟩ : ∃ k, i = k + 1 := ⟨i - 1, by omega⟩
     obtain ⟨j, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
     rw [stepCmd, stepCmdWith]
-    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, hπ₀, hinst, hno,
+    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, core_protocol,
+      hπ₀, hinst, hno,
       CallMode.runsContract, -Body.isOpaque, hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1,
       hrun i j, e3, hms, hold, hwb, ReadValuesLength hrd, hbind.1, -List.forM_eq_forM]
@@ -543,7 +544,8 @@ theorem stepCmd_abstractCall_complete (obs : InterpObs P m)
   · obtain ⟨i, rfl⟩ : ∃ k, i = k + 1 := ⟨i - 1, by omega⟩
     obtain ⟨j, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
     rw [stepCmd, stepCmdWith]
-    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, hπ₀, hinst, hab,
+    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, core_protocol,
+      hπ₀, hinst, hab,
       CallMode.runsContract, -Body.isOpaque,
       hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, runAbstractCallee, hhv j, e3, hms, hold, hwb, ReadValuesLength hrd,

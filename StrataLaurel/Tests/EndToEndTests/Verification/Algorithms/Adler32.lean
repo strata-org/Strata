@@ -50,6 +50,7 @@ procedure checksum(data: Sequence<int>) returns (r: int)
   };
   r := b * 65536 + a
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'sumB' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumA' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumB' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumA' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -96,4 +97,5 @@ procedure checksum(data: Sequence<int>) returns (r: int)
   };
   r := b * 65536 + a
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'sumB' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumA' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumB' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'sumA' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

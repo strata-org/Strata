@@ -306,6 +306,47 @@ procedure testPackAndSwapFromOpaque() opaque {
   check a == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L24 error: assertion does not hold
+// current cortex-verify: missing L44 error: assertion does not hold
+// current cortex-verify: missing L67 error: assertion does not hold
+// current cortex-verify: missing L95 error: assertion does not hold
+// current cortex-verify: missing L116 error: assertion does not hold
+// current cortex-verify: missing L131 error: assertion does not hold
+// current cortex-verify: missing L153 error: assertion does not hold
+// current cortex-verify: missing L185 error: assertion does not hold
+// current cortex-verify: missing L205 error: assertion does not hold
+// current cortex-verify: missing L222 error: assertion does not hold
+// current cortex-verify: missing L239 error: assertion does not hold
+// current cortex-verify: missing L265 error: assertion does not hold
+// current cortex-verify: missing L287 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion could not be proved
+// current cortex-verify: extra L24 error: assertion could not be proved
+// current cortex-verify: extra L43 error: assertion could not be proved
+// current cortex-verify: extra L44 error: assertion could not be proved
+// current cortex-verify: extra L66 error: assertion could not be proved
+// current cortex-verify: extra L67 error: assertion could not be proved
+// current cortex-verify: extra L93 error: assertion could not be proved
+// current cortex-verify: extra L94 error: assertion could not be proved
+// current cortex-verify: extra L95 error: assertion could not be proved
+// current cortex-verify: extra L115 error: assertion could not be proved
+// current cortex-verify: extra L116 error: assertion could not be proved
+// current cortex-verify: extra L130 error: assertion could not be proved
+// current cortex-verify: extra L131 error: assertion could not be proved
+// current cortex-verify: extra L152 error: assertion could not be proved
+// current cortex-verify: extra L153 error: assertion could not be proved
+// current cortex-verify: extra L184 error: assertion could not be proved
+// current cortex-verify: extra L185 error: assertion could not be proved
+// current cortex-verify: extra L204 error: assertion could not be proved
+// current cortex-verify: extra L205 error: assertion could not be proved
+// current cortex-verify: extra L221 error: assertion could not be proved
+// current cortex-verify: extra L222 error: assertion could not be proved
+// current cortex-verify: extra L238 error: assertion could not be proved
+// current cortex-verify: extra L239 error: assertion could not be proved
+// current cortex-verify: extra L264 error: assertion could not be proved
+// current cortex-verify: extra L265 error: assertion could not be proved
+// current cortex-verify: extra L285 error: assertion could not be proved
+// current cortex-verify: extra L286 error: assertion could not be proved
+// current cortex-verify: extra L287 error: assertion could not be proved
 #end
 
 /-! ## A multi-output callee *with* an imperative twin -/
@@ -330,6 +371,10 @@ procedure testTwinnedSwapFromOpaque() opaque {
   check a == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 /-! ## A return must supply one value per declared output -/
@@ -363,6 +408,7 @@ procedure tooManyForTwo() returns (p: int, q: int)
   return 1, 2, 3
 //^^^^^^^^^^^^^^ error: procedure declares 2 outputs, so 'return' takes 2 values, not 3
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure declares 2 outputs, so 'return' takes 2 values, not 1, procedure declares 1 outputs, so 'return' takes 1 values, not 2, void procedure cannot return a value, procedure declares 2 outputs, so 'return' takes 2 values, not 3]
 #end
 
 /-! ## A multi-output call in a pure context must bind one target per output -/
@@ -383,6 +429,7 @@ procedure callInValuePosition() returns (r: int)
 //       ^^^^^^^^^ error: expected 'int', got '(int, int)'
 //       ^^^^^^^^^ error: calling multi-output procedure 'twoOuts' is not supported from a transparent procedure or contract: such a call must assign one target per output
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'int', got '(int, int)', calling multi-output procedure 'twoOuts' is not supported from a transparent procedure or contract: such a call must assign one target per output]
 #end
 
 /-! ## An opaque callee's outputs are packaged too
@@ -474,6 +521,15 @@ procedure testOpaqueMixed() opaque {
   check opaqueMixedFlag(3)
 //^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L31 error: assertion does not hold
+// current cortex-verify: missing L60 error: assertion does not hold
+// current cortex-verify: missing L78 error: assertion does not hold
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L31 error: assertion could not be proved
+// current cortex-verify: extra L59 error: assertion could not be proved
+// current cortex-verify: extra L60 error: assertion could not be proved
+// current cortex-verify: extra L77 error: assertion could not be proved
+// current cortex-verify: extra L78 error: assertion could not be proved
 #end
 
 /-! ## A polymorphic body with several outputs
@@ -508,6 +564,7 @@ procedure testPolyTwoOuts() opaque {
   check polyTwoOutsFirst(1, 2) == 12
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## One polymorphic callee destructured at two different types
@@ -551,6 +608,7 @@ procedure testTwoInstantiations() opaque {
   check swapBools(true, false)
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A polymorphic output left unassigned on one path
@@ -582,6 +640,7 @@ procedure polyMaybeUnassignedIsFixed() opaque
   check r1 == 5
 //^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A multi-output callee that also touches a global
@@ -617,6 +676,11 @@ procedure callsWritesGlobal() opaque
   check x == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L20 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion could not be proved
+// current cortex-verify: extra L18 error: assertion could not be proved
+// current cortex-verify: extra L19 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
 #end
 
 /-! ## The write survives a *transparent* caller
@@ -674,6 +738,10 @@ procedure writesGlobalThroughWrapper() opaque
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L32 error: assertion does not hold
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L31 error: assertion could not be proved
+// current cortex-verify: extra L32 error: assertion could not be proved
 #end
 
 /-! ## A single-output transparent global writer, reached transparently
@@ -710,6 +778,9 @@ procedure callsWrapsSetG() opaque
   check g == 7
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L22 error: assertion does not hold
+// current cortex-verify: extra L21 error: assertion could not be proved
+// current cortex-verify: extra L22 error: assertion could not be proved
 #end
 
 /-! ## A polymorphic multi-output callee that writes a global
@@ -761,6 +832,7 @@ procedure callsWrapsPolySetG() opaque
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A global writer nested inside an expression
@@ -842,6 +914,20 @@ procedure callsDiscardsPlusOne() opaque
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L38 error: assertion does not hold
+// current cortex-verify: missing L46 error: assertion does not hold
+// current cortex-verify: missing L56 error: assertion does not hold
+// current cortex-verify: missing L66 error: assertion does not hold
+// current cortex-verify: extra L36 error: assertion could not be proved
+// current cortex-verify: extra L37 error: assertion could not be proved
+// current cortex-verify: extra L38 error: assertion could not be proved
+// current cortex-verify: extra L46 error: assertion could not be proved
+// current cortex-verify: extra L54 error: assertion could not be proved
+// current cortex-verify: extra L55 error: assertion could not be proved
+// current cortex-verify: extra L56 error: assertion could not be proved
+// current cortex-verify: extra L64 error: assertion could not be proved
+// current cortex-verify: extra L65 error: assertion could not be proved
+// current cortex-verify: extra L66 error: assertion could not be proved
 #end
 
 /-! ## Operands are evaluated left to right
@@ -892,6 +978,14 @@ procedure callsReadAfter() opaque
   check r == 5
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L28 error: assertion does not hold
+// current cortex-verify: missing L37 error: assertion does not hold
+// current cortex-verify: extra L26 error: assertion could not be proved
+// current cortex-verify: extra L27 error: assertion could not be proved
+// current cortex-verify: extra L28 error: assertion could not be proved
+// current cortex-verify: extra L35 error: assertion could not be proved
+// current cortex-verify: extra L36 error: assertion could not be proved
+// current cortex-verify: extra L37 error: assertion could not be proved
 #end
 
 /-! ## A heap writer nested inside an expression -/
@@ -930,6 +1024,12 @@ procedure callsBumpPlusOneWrongWrite(c: Cell) opaque modifies c
   check c#v == 1
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L21 error: assertion does not hold
+// current cortex-verify: missing L29 error: assertion does not hold
+// current cortex-verify: extra L19 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L21 error: assertion could not be proved
+// current cortex-verify: extra L29 error: assertion could not be proved
 #end
 
 /-! ## A global writer in a conditionally evaluated operand
@@ -987,6 +1087,18 @@ procedure callsShortCircuit() opaque
   check g == 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L30 error: assertion does not hold
+// current cortex-verify: missing L43 error: assertion does not hold
+// current cortex-verify: extra L25 error: assertion could not be proved
+// current cortex-verify: extra L26 error: assertion could not be proved
+// current cortex-verify: extra L28 error: assertion could not be proved
+// current cortex-verify: extra L29 error: assertion could not be proved
+// current cortex-verify: extra L30 error: assertion could not be proved
+// current cortex-verify: extra L38 error: assertion could not be proved
+// current cortex-verify: extra L39 error: assertion could not be proved
+// current cortex-verify: extra L41 error: assertion could not be proved
+// current cortex-verify: extra L42 error: assertion could not be proved
+// current cortex-verify: extra L43 error: assertion could not be proved
 #end
 
 /-! ## A transparent heap writer
@@ -1028,6 +1140,12 @@ procedure callsWritesHeapReturnsValueWrongWrite(c: Cell) opaque modifies c
   check c#v == 8
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: missing L22 error: assertion does not hold
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
+// current cortex-verify: extra L22 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -1048,6 +1166,9 @@ procedure callsWritesHeapVoid(c: Cell) opaque modifies c
   check c#v == 8
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L13 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end
 
 /-! ## A trailing expression is never the result
@@ -1074,6 +1195,9 @@ procedure callsIncrTail() opaque
   check incrTail(3) == 40
 //^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -1096,6 +1220,9 @@ procedure callsReadsThenClobbersLocal(c: Cell) opaque modifies c
   check readsThenClobbersLocal(c) == 0
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L15 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -1113,6 +1240,8 @@ procedure callsTailWithoutReturn() opaque
   check tailWithoutReturn(1) == 2
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L10 error: assertion does not hold
+// current cortex-verify: extra L10 error: assertion could not be proved
 #end
 
 /-! ## A transparent heap writer called from a transparent body
@@ -1155,6 +1284,12 @@ procedure callsWrapsHeapWriterWrongOutput(c: Cell) opaque modifies c
   check r == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L21 error: assertion does not hold
+// current cortex-verify: missing L28 error: assertion does not hold
+// current cortex-verify: extra L19 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L21 error: assertion could not be proved
+// current cortex-verify: extra L28 error: assertion could not be proved
 #end
 
 /-! ## A multi-output call in a contract
@@ -1249,6 +1384,7 @@ procedure badEchoes(n: int) returns (r: int)
 {
   r := n + 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support local variables must have initializers in a postcondition, Cortex does not support local variables must have initializers in a postcondition, Cortex does not support assignments to multiple targets are not YET supported in transparent bodies or contracts, Cortex does not support assignments to multiple targets are not YET supported in transparent bodies or contracts, Cortex does not support local variables must have initializers in a precondition, Cortex does not support local variables must have initializers in a precondition]
 #end
 
 /-! ## A void twinned callee is redirected too, and still checks its precondition

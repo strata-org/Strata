@@ -91,8 +91,8 @@ u32Invalid: ❌ fail
 #eval run carriers
 
 -- With the phase, it runs last, right before the back end.
-#guard ((withPhase).map Core.phaseName).take 4 ==
-    ["typeCheck", "eraseAscriptions", "assertNoCFGBodies", "callElim"] &&
+#guard ((withPhase).map Core.phaseName).take 5 ==
+    ["typeCheck", "desugarAsserts", "eraseAscriptions", "assertNoCFGBodies", "callElim"] &&
   ((withPhase).map Core.phaseName).getLast? == some "stringsToSmt"
 
 /-! ## The range constraint is a conjunct under `exists` -/

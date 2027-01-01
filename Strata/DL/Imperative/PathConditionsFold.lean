@@ -340,6 +340,17 @@ def UndoFold.advance [DecidableEq P.Ident] [DecidableEq P.Ty] [DecidableEq P.Exp
   let k := commonPrefixLen st.entries 0 target
   (target.drop k).foldl f.push (Nat.repeat f.pop (st.entries.size - k) st)
 
+/-- `advance` for a caller that knows how much of the processed entries the target shares: undo
+    the processed entries past the first `keep`, then process `delta`, the target's entries after
+    those `keep`. Nothing is compared, so the cost is one undo per entry undone and one step per
+    entry of `delta`. When the first `keep` processed entries are the target's first `keep`
+    entries and `delta` is the rest of the target, the state processes exactly the target, as
+    after `advance`, which may keep more of the processed entries where they are equal
+    (`PathConditionEntry.fastEq`) to the target's. -/
+def UndoFold.advanceKeep (f : UndoFold σ P) (st : UndoFoldState σ P) (keep : Nat)
+    (delta : PathCondition P) : UndoFoldState σ P :=
+  delta.foldl f.push (Nat.repeat f.pop (st.entries.size - keep) st)
+
 end -- public section
 
 end PathConditions

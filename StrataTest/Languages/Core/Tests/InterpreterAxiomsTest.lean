@@ -226,38 +226,6 @@ info: 'Core.core_runCoreInterp_complete_eval_of_programInFragment' depends on ax
 #print axioms Core.core_runCoreInterp_complete_eval_of_programInFragment
 
 /--
-info: 'Cortex.Interp.runCFG_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Cortex.Interp.runCFG_sound
-
-/--
-info: 'Cortex.Interp.startProc_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Cortex.Interp.startProc_sound
-
-/--
-info: 'Cortex.Interp.runPrepared_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Cortex.Interp.runPrepared_sound
-
-/--
-info: 'Cortex.Interp.runPrepared_sound_of_prepare' depends on axioms: [propext, Classical.choice,
-  Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Cortex.Interp.runPrepared_sound_of_prepare
-
-/--
-info: 'Cortex.Interp.evalCmdViewE_cmd_iff' depends on axioms: [propext, Classical.choice,
-  Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Cortex.Interp.evalCmdViewE_cmd_iff
-
-/--
 info: 'Imperative.Calls.stepCmdWith_runInterp_sound' depends on axioms: [propext,
   Classical.choice, Quot.sound]
 -/

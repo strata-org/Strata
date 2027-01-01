@@ -33,6 +33,8 @@ procedure runAll() entry
   var o: Only := new Only;
   go(o)
 };
+// current cortex-verify: missing L11 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end
 
 /-! SOUNDNESS: SAME false assertion, but the call is now AMBIGUOUS. If the ambiguity
@@ -59,4 +61,5 @@ procedure go(d: D)
 //              ^^^^^ error: call to 'm' is ambiguous: 'D' inherits it from the unrelated types L, R
   check x == 999
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'D' inherits it from the unrelated types L, R; declare 'm' on 'D' to say which one is meant]
 #end

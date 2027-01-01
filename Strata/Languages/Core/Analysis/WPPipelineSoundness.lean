@@ -145,6 +145,11 @@ body back to its input body, which is the per-body form of a contract.
    `TypeCheckDeclFormulasTyped` (`Strata/Languages/Core/Analysis/DeductiveVerification.lean`)
    and `TypeCheckWPWellTyped` (`Strata/Transform/WP/WPCoreCorrect.lean`) are not proved. (c)
    `MonoBodiesTyped` and `Base.declsTyped` rest on those two statements.
+1b. `desugarAsserts`. (a) `DesugarAssertsTypedSound`, shaped as `EraseAscriptionsSound`. (b)
+   `Strata/DL/Imperative/BigStep/DesugarAssertsProps.lean` (`brun_desugarAsserts_iff`,
+   `star_of_desugarAsserts`: same runs, same events). (c) None. The phases after it read
+   programs without `assert` (`Program.noAsserts`, `desugarAssertsPhase_noAsserts`), which the
+   phases up to the VC generator keep (`NoAssertsKeptObligation`, proved as `noAssertsKept`).
 2. `eraseAscriptions`. (a) `EraseAscriptionsSound`: `.typed` → `.typed`, without CFG bodies;
    it also carries forward what call elimination later assumes, the free preconditions of every
    reached call and the contract of each procedure. (b) None
@@ -462,12 +467,13 @@ open Core Imperative
     betaReducePipelinePhase, contextualRewritePhase, lambdaLiftPipelinePhase moreFns,
     separateVarNamesPipelinePhase, stringsToSmtPipelinePhase]
 
-/-- The phases of the default `--vcgen wp` order after type checking: `eraseAscriptions`, then
-    the phases from the first procedure filter on, with the procedure filters of `o`
-    (`procedureFilterPhases`, both empty without `--procedures`) in place. -/
+/-- The phases of the default `--vcgen wp` order after type checking: `desugarAsserts`,
+    `eraseAscriptions`, then the phases from the first procedure filter on, with the procedure
+    filters of `o` (`procedureFilterPhases`, both empty without `--procedures`) in place. -/
 @[expose] def wpLinkedPhases (o : VerifyOptions) (moreFns : Lambda.Factory CoreLParams) :
     List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++ wpCallSegment o ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase ::
+    ((procedureFilterPhases o).1 ++ wpCallSegment o ++
     (procedureFilterPhases o).2 ++ wpTailPhases o moreFns)
 
 /-- The phases of the default `--vcgen wp` order, with the procedure filters of `o` in place:
@@ -3187,6 +3193,46 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     ∀ n, EntrySpecHolds (fun _ => True) s.factory p (.proc n) →
       EntrySpecHolds (fun _ => True) s'.factory p' (.proc n)
 
+/-- `desugarAsserts`, the first phase after type checking: within `.typed`, on programs
+    without CFG bodies; like `eraseAscriptions` (`EraseAscriptionsSound`), it also carries
+    forward the free preconditions of every reached call and the contract of each procedure. A
+    desugared structured body has the runs of the body, with the same events
+    (`Imperative.BigStep.brun_desugarAsserts_iff`, `Imperative.BigStep.star_of_desugarAsserts`).
+    -/
+@[expose] def DesugarAssertsTypedSound : Prop :=
+  PhaseSound
+    (fun s p => Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
+    (fun s p => Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p)
+    (fun _ _ => idRoute) (fun _ _ _ _ => True) desugarAssertsPipelinePhase ∧
+  ∀ s p s' p',
+    Inv Lambda.FactoryG.default .typed s p ∧ ProgramFact.noCFGBodies.holds p →
+    desugarAssertsPipelinePhase.Runs s p s' p' →
+    (FreeRequiresHold s.factory p → FreeRequiresHold s'.factory p') ∧
+    ∀ n, EntrySpecHolds (fun _ => True) s.factory p (.proc n) →
+      EntrySpecHolds (fun _ => True) s'.factory p' (.proc n)
+
+/-- The phases of the default `--vcgen wp` order from `eraseAscriptions` to `declObligations`,
+    the last before the WP phase: those after `desugarAsserts` and before the VC generator. -/
+@[expose] def wpNoAssertPhases (o : VerifyOptions) : List PipelinePhase :=
+  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
+  [ProgramFact.assertPhase .noCFGBodies, callElimPipelinePhase, termCheckPipelinePhase,
+    precondElimPipelinePhase o.effectiveContractWF,
+    seqTotalizePipelinePhase] ++ (procedureFilterPhases o).2 ++
+  [insertLoopInvariantAssertsPipelinePhase, loopElimPipelinePhase,
+    genOpaqueTypeParamsPipelinePhase, monomorphizeFunctionsPipelinePhase, simplifyPhase,
+    NondetElim.nondetElimPipelinePhase, declObligationsPipelinePhase o Lambda.FactoryG.default])
+
+/-- **The phases between `desugarAsserts` and the VC generator keep the fact
+    `noAssertOnlyCheckAssume`** (proved as `noAssertsKept`): a run of a phase of
+    `wpNoAssertPhases` on a program without `assert` (the fact's `Prop`, `Program.noAsserts`,
+    `ProgramFact.noAssertOnlyCheckAssume_holds`) ends in one. The contracts of these phases claim
+    the fact, and but for `termCheck`'s leave it unproved; a phase added there that emits an
+    `assert` breaks it. -/
+@[expose] def NoAssertsKeptObligation : Prop :=
+  ∀ (o : VerifyOptions), ∀ φ ∈ wpNoAssertPhases o,
+    ∀ s p s' p', ProgramFact.noAssertOnlyCheckAssume.holds p → φ.Runs s p s' p' →
+      ProgramFact.noAssertOnlyCheckAssume.holds p'
+
 /-- `assertNoCFGBodies`: from `.typed` to `.structured`. Proved as `assertNoCFGBodies_holds` in
     `WPPipelineSoundness/AssertNoCFGBodies.lean`. -/
 @[expose] def AssertNoCFGBodiesSound : Prop :=
@@ -3207,10 +3253,12 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     (precondElimPipelinePhase o.effectiveContractWF)
 
 /-- `seqTotalize`: from `.callFree`, on a program whose standard models expand
-    (`ProcModelsExpand`, trusted of the output of `precondElim`), to `.totalized`. -/
+    (`ProcModelsExpand`, trusted of the output of `precondElim`) and that has no `assert`
+    (`Program.noAsserts`, as `desugarAsserts` leaves it), to `.totalized`. -/
 @[expose] def SeqTotalizeSound : Prop :=
   PhaseSound
-    (fun s p => Inv Lambda.FactoryG.default .callFree s p ∧ ProcModelsExpand s.factory p)
+    (fun s p => (Inv Lambda.FactoryG.default .callFree s p ∧ ProcModelsExpand s.factory p) ∧
+      p.noAsserts)
     (Inv Lambda.FactoryG.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     seqTotalizePipelinePhase
 
@@ -3220,9 +3268,10 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     (Inv Lambda.FactoryG.default .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     insertLoopInvariantAssertsPipelinePhase
 
-/-- `loopElim`: from `.totalized` to `.loopFree`. -/
+/-- `loopElim`: from `.totalized`, on a program without `assert` (`Program.noAsserts`), to
+    `.loopFree`. -/
 @[expose] def LoopElimSound : Prop :=
-  PhaseSound (Inv Lambda.FactoryG.default .totalized)
+  PhaseSound (fun s p => Inv Lambda.FactoryG.default .totalized s p ∧ p.noAsserts)
     (Inv Lambda.FactoryG.default .loopFree) (fun _ _ => idRoute) (fun _ _ _ _ => True)
     loopElimPipelinePhase
 
@@ -3559,8 +3608,9 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
 
 /-- **The lemmas the top-level statement claims about survive both filters** (to prove): under
     `--procedures ps`, along the runs the verifier makes (`PhasesRunRecording`) of the
-    type-checking phase, `eraseAscriptions`, the first filter, the phases between the filters
-    (`wpCallSegment`) and the second filter, `eraseAscriptions` run from the state type checking
+    type-checking phase, `desugarAsserts` and `eraseAscriptions`, the first filter, the phases
+    between the filters (`wpCallSegment`) and the second filter, `desugarAsserts` run from the
+    state type checking
     ended in, with the record of the claimed prefixes not trusted and the type-checked program
     as the current one, every declarations assertion `claimedAssertions` admits on the
     type-checked program is one neither filter drops (`filterKeep`). It needs the phases between the filters to keep the `lemmas` lists of
@@ -3570,7 +3620,7 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
   ∀ (F₀ : Lambda.Factory CoreLParams) (p : Program) s₁ p₁ sₑ pₑ s₂ p₂ s₅ p₅ s₆ p₆,
     PhasesRunRecording [typeCheckPipelinePhase o (moreFns := Lambda.FactoryG.default)]
       (wpStart F₀ p) p s₁ p₁ →
-    PhasesRunRecording [eraseAscriptionsPipelinePhase]
+    PhasesRunRecording [desugarAssertsPipelinePhase, eraseAscriptionsPipelinePhase]
       { s₁ with identPrefixesTrusted := Bool.false, currentProgram := some p₁ } p₁ sₑ pₑ →
     PhasesRunRecording [filterProceduresPipelinePhase ps] sₑ pₑ s₂ p₂ →
     PhasesRunRecording (wpCallSegment o) s₂ p₂ s₅ p₅ →
@@ -3579,25 +3629,26 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     ∀ a, claimedAssertions o p₁ .decls a → filterKeep pₑ p₂ .decls a ∧ filterKeep p₅ p₆ .decls a
 
 /-- The phases of the default `--vcgen wp` order after type checking up to `precondElim`:
-    `eraseAscriptions`, the first procedure filter (under `--procedures`), `assertNoCFGBodies`,
-    `callElim`, `termCheck` and `precondElim`. The top-level statement trusts that the standard
-    models of their output expand. -/
+    `desugarAsserts`, `eraseAscriptions`, the first procedure filter (under `--procedures`),
+    `assertNoCFGBodies`, `callElim`, `termCheck` and `precondElim`. The
+    top-level statement trusts that the standard models of their output expand. -/
 @[expose] def wpPrecondElimPrefix (o : VerifyOptions) : List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
     [ProgramFact.assertPhase .noCFGBodies, callElimPipelinePhase, termCheckPipelinePhase,
       precondElimPipelinePhase o.effectiveContractWF])
 
 /-- The phases of the default `--vcgen wp` order after type checking and before `callElim`:
-    `eraseAscriptions`, the first procedure filter (under `--procedures`) and
+    `desugarAsserts`, `eraseAscriptions`, the first procedure filter (under `--procedures`) and
     `assertNoCFGBodies`. -/
 @[expose] def wpCallElimInputPrefix (o : VerifyOptions) : List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++
     [ProgramFact.assertPhase .noCFGBodies])
 
 /-- **The phases before `callElim` keep every procedure after the procedures it calls or in
     one procedure block with them** (to prove): every run of `wpCallElimInputPrefix` from a
     program whose procedures are declared so (`CalleesDeclaredBefore`), from a state in
-    `Inv .typed`, ends in such a program. `eraseAscriptions` rewrites only expressions,
+    `Inv .typed`, ends in such a program. `desugarAsserts` rewrites only procedure bodies,
+    `eraseAscriptions` only expressions,
     `assertNoCFGBodies` changes nothing, and the procedure filter keeps a sublist of the
     declarations, so their order and the contiguity of each procedure block. This needs no fact
     about a cached call graph: a stale one only makes the filter drop callees
@@ -3608,24 +3659,26 @@ theorem PhasesRunRecording.routed {specs : List PhaseSpec} {s s' : Transform.Cor
     PhasesRunRecording (wpCallElimInputPrefix o) s p s' p' → CalleesDeclaredBefore p'
 
 /-- The phases of the default `--vcgen wp` order after type checking and before
-    `monomorphizeFunctions`: `eraseAscriptions`, the first procedure filter (under
-    `--procedures`), the phases from `assertNoCFGBodies` to `seqTotalize`, the second procedure
-    filter (under `--procedures`), `insertLoopInvariantAsserts`, `loopElim` and
+    `monomorphizeFunctions`: `desugarAsserts`, `eraseAscriptions`, the first procedure filter
+    (under `--procedures`), the phases from `assertNoCFGBodies` to `seqTotalize`, the second
+    procedure filter (under `--procedures`), `insertLoopInvariantAsserts`, `loopElim` and
     `genOpaqueTypeParams`. The copies of polymorphic functions their output names are placed
     before the declarations naming them (`MonoCopiesPlacedObligation`). -/
 @[expose] def wpMonomorphizeInputPrefix (o : VerifyOptions) : List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++ wpCallSegment o ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase ::
+    ((procedureFilterPhases o).1 ++ wpCallSegment o ++
     (procedureFilterPhases o).2 ++ [insertLoopInvariantAssertsPipelinePhase,
       loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase])
 
 /-- The phases of the default `--vcgen wp` order after type checking up to
-    `monomorphizeFunctions`: `eraseAscriptions`, the first procedure filter (under
-    `--procedures`), the phases from `assertNoCFGBodies` to `seqTotalize`, the second procedure
-    filter (under `--procedures`), `insertLoopInvariantAsserts`, `loopElim`,
+    `monomorphizeFunctions`: `desugarAsserts`, `eraseAscriptions`, the first procedure filter
+    (under `--procedures`), the phases from `assertNoCFGBodies` to `seqTotalize`, the second
+    procedure filter (under `--procedures`), `insertLoopInvariantAsserts`, `loopElim`,
     `genOpaqueTypeParams` and `monomorphizeFunctions`. The top-level statement trusts that the
     standard models of their output expand. -/
 @[expose] def wpMonomorphizePrefix (o : VerifyOptions) : List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: ((procedureFilterPhases o).1 ++ wpCallSegment o ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase ::
+    ((procedureFilterPhases o).1 ++ wpCallSegment o ++
     (procedureFilterPhases o).2 ++ [insertLoopInvariantAssertsPipelinePhase,
       loopElimPipelinePhase, genOpaqueTypeParamsPipelinePhase,
       monomorphizeFunctionsPipelinePhase])

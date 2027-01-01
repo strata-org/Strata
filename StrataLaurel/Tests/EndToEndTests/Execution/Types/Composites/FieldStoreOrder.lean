@@ -97,6 +97,10 @@ procedure updateTakesTheReceiverBeforeTheValueReplacesIt()
   a#r#g += setR(a, c);
   check b0#g == 11 && c#g == 20
 };
+// current cortex-verify: extra L47 error: assertion does not hold
+// current cortex-verify: extra L60 error: assertion could not be proved
+// current cortex-verify: extra L74 error: assertion could not be proved
+// current cortex-interpret: fails 'updateTakesTheReceiverBeforeTheValueReplacesIt': an assertion could not be evaluated (diagnostics: [assertion does not hold, assertion does not hold, assertion does not hold])
 #end
 
 /-! The global case runs in verification only: an `entry` procedure that assigns a global
@@ -126,4 +130,5 @@ procedure storeTakesTheGlobalBeforeACallReplacesIt()
   gb#g := { setGb(c); 5 };
   check a#g == 5 && c#g == 0
 };
+// current cortex-verify: extra L22 error: assertion could not be proved
 #end

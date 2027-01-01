@@ -557,9 +557,9 @@ procedure M(s : Sequence (cpString -> int))
 #end
 
 /--
-info: refused: phase #25 `the verification back end` requires:
-  • `noBetaRedexes`: guaranteed by phase #18 `betaReduce` but phase #22 `simplify` afterwards does not preserve it
-  • `noLambdas`: guaranteed by phase #20 `lambdaLift` but phase #22 `simplify` afterwards does not preserve it
+info: refused: phase #26 `the verification back end` requires:
+  • `noBetaRedexes`: guaranteed by phase #19 `betaReduce` but phase #23 `simplify` afterwards does not preserve it
+  • `noLambdas`: guaranteed by phase #21 `lambdaLift` but phase #23 `simplify` afterwards does not preserve it
 -/
 #guard_msgs in
 #eval do

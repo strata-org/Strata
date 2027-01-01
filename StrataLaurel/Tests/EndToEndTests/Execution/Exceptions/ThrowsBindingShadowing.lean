@@ -46,6 +46,7 @@ procedure quantFresh()
   x#code := 5;
   throw x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'quantFresh', Cortex does not support the contract of procedure 'quantShadows']
 #end
 
 #guard_msgs in
@@ -76,6 +77,7 @@ procedure existsFresh()
   x#code := 5;
   throw x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'existsFresh', Cortex does not support the contract of procedure 'existsShadows']
 #end
 
 #guard_msgs in
@@ -137,6 +139,8 @@ procedure runAll() entry
   try { quantEnclosedDecl() } catch e { check true };
   try { quantEnclosedDeclFresh() } catch e { check true }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'quantEnclosedDeclFresh', Cortex does not support the contract of procedure 'quantEnclosedDecl', Cortex does not support the contract of procedure 'declFresh', Cortex does not support the contract of procedure 'declShadows']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'quantEnclosedDeclFresh', Cortex does not support the contract of procedure 'quantEnclosedDecl', Cortex does not support the contract of procedure 'declFresh', Cortex does not support the contract of procedure 'declShadows']
 #end
 
 #guard_msgs in
@@ -169,6 +173,7 @@ procedure bareUninitShadowControl()
   x#code := 5;
   throw x
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'bareUninitShadowControl', Cortex does not support the contract of procedure 'bareUninitShadow']
 #end
 
 #guard_msgs in
@@ -282,6 +287,8 @@ procedure runAll() entry
   try { nestedBlockShadow() } catch e { check true };
   try { quantInsideBlock() } catch e { check true }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'quantInsideBlock', Cortex does not support the contract of procedure 'nestedBlockShadow', Cortex does not support the contract of procedure 'readBeforeShadow', Cortex does not support the contract of procedure 'mixed', Cortex does not support the contract of procedure 'bindingStillWorks']
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'quantInsideBlock', Cortex does not support the contract of procedure 'nestedBlockShadow', Cortex does not support the contract of procedure 'readBeforeShadow', Cortex does not support the contract of procedure 'mixed', Cortex does not support the contract of procedure 'bindingStillWorks']
 #end
 
 #guard_msgs in

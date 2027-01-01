@@ -78,6 +78,7 @@ procedure stress()
   var c19: Container := new Container; modifyOne(c19);
   check x == target#value
 };
+// current cortex-verify: extra L39 error: assertion could not be proved
 #end
 
 -- Quantifier-free frame (--use-array-theory): the same program verifies.
@@ -126,4 +127,5 @@ procedure stress()
   var c19: Container := new Container; modifyOne(c19);
   check x == target#value
 };
+// current cortex-verify: extra L39 error: assertion could not be proved
 #end

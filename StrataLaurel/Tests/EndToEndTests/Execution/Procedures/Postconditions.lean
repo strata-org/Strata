@@ -114,6 +114,7 @@ procedure main()
 {
   var c: Counter := mk()
 };
+// current cortex-interpret: extra L8 error: the run stops here: dangling-reference: a reference to no object
 #end
 
 /-! `old` of an in-out parameter is its value on entry. The Core interpreter does

@@ -30,13 +30,14 @@ def irrelevantAxiomsPipelinePhase (functions : List String) : PipelinePhase wher
   maintainsIdentPrefixes := true
   phase.name := "removeIrrelevantAxioms"
   requires := factSet![.typeAnnotated]
+  -- `noAssertOnlyCheckAssume` is proved: the phase deletes axioms only (`irrelevantAxioms_keeps`).
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                        .noLoopInvariants, .noLoopMeasures, .staticSingleAssignment,
                        .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
                        .hasObligationForm, .noProcedureContracts,
                        .noPolymorphicProcedures, .noPolymorphicLemmas,
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
-                       .exitsCovered, .armsHaveObligations, .noCFGCycles]
+                       .exitsCovered, .armsHaveObligations, .noCFGCycles, .noAssertOnlyCheckAssume]
   unproved := ProgramFactSet.empty
   preserves_ok := by
     intro f hf _ p _ _ hp _ _ _ hrun

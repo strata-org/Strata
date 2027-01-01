@@ -36,7 +36,7 @@ open StrataTest.Util StrataTest.Util.Concurrency
 
 /-! ## (1) Explicit `oldGuarantee` invariant — verifies. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -73,7 +73,7 @@ coroutine writeThenYieldExplicit(s: Cell)
    We pin the back-edge invariant failure here so the trade-off
    is documented in test form. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -109,7 +109,7 @@ coroutine yieldThenWriteExits(s: Cell)
    `$h_yield_prev` to `$heap`. So both the yield and the exit pin
    fail, from the one missing `oldGuarantee` invariant. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

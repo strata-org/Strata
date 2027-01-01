@@ -34,6 +34,7 @@ procedure power(base: int, exp: int) returns (r: int)
   };
   r := acc
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -64,4 +65,5 @@ procedure power(base: int, exp: int) returns (r: int)
   };
   r := acc
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'pw' in a contract has no pure form: its body is not a single returned expression]
 #end

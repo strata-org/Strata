@@ -48,4 +48,6 @@ procedure caller(c: C)
   check c#v == 5
 //^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L16 error: assertion could not be proved
+// current cortex-verify: extra L16 error: assertion does not hold
 #end

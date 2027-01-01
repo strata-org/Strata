@@ -1212,7 +1212,7 @@ theorem baseCmd_sim (hf : FacRen boxTy dynamicTy boxOp f f')
       simp only [sigCCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk
     obtain ⟨rfl, he', rfl⟩ := hk
     have hev := (show CExprRel _ e' from ⟨he', hd⟩).eval hf hσ
-    exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, hev⟩ .nil⟩
+    exact ⟨σ', _, .eval_assert, hσ, .cons ⟨hf, rfl, rfl, hev⟩ (.cons ⟨hf, rfl, rfl, hev⟩ .nil)⟩
   | eval_check =>
     rcases k' with _ | _ | ⟨_ | _ | _ | _, l', e', md'⟩ <;>
       simp only [sigCCmd, Cmd.event.injEq, reduceCtorEq, true_and, false_and] at hk

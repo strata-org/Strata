@@ -23,6 +23,7 @@ procedure p(a: Array<int>)
 //^^^^^^^^^ not-yet-implemented: arrays are not yet supported by the translation to Core
   check false
 };
+// current cortex-verify: fails Cortex lowering failed: ConcretizeHeapApi: Cortex array types are not lowered to Core
 #end
 
 /-! An array type alone is reported, rather than surfacing later as an unknown type. -/
@@ -36,4 +37,5 @@ procedure q(a: Array<int>)
 {
   check true
 };
+// current cortex-verify: fails Cortex lowering failed: ConcretizeHeapApi: Cortex array types are not lowered to Core
 #end

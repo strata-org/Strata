@@ -17,7 +17,7 @@
     "type" : "git",
     "subDir" : null,
     "scope" : "",
-    "rev" : "b650397149e7d485436fac1f21bab296f17a7f7e",
+    "rev" : "4d1b677f89f54f3f962268cfd40f2f2be0cb6aca",
     "name" : "StrataDDM",
     "manifestFile" : "lake-manifest.json",
     "inputRev" : "main",

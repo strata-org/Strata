@@ -140,6 +140,7 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
   Core.modelPreservingPipelinePhase "betaReduce" (maintainsIdentPrefixes := true)
     (requires := factSet![.typeAnnotated])
     (establishes := factSet![.noBetaRedexes])
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites expressions only.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noPrecondsFromFuncs, .noNondetGuards,
                          .hasObligationForm, .noProcedureContracts,
@@ -147,7 +148,7 @@ def Core.betaReducePipelinePhase : Core.PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                          .exitsCovered, .armsHaveObligations, .noCFGCycles, .onlySmtStrings,
                          .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
-                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     fun prog => do
       return (true, Core.BetaReduce.betaReduceProgram prog)
 

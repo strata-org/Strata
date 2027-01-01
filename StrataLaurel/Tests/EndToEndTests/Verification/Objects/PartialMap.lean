@@ -411,6 +411,7 @@ procedure valueTypeUndeterminedThroughRemove(k: int)
   check !mapContains(mapRemove(mapEmpty(), k), k)
 //       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation, cannot infer type argument 'V' of 'mapContains': the expected type does not determine it either; annotate with a concrete instantiation]
 #end
 
 /-! ## Nested `mapConst`
@@ -473,6 +474,7 @@ procedure makeAbstractKey<K, V>(v: V) returns (r: TotalMap K V) {
 procedure makeConcreteKey<V>(v: V) returns (r: TotalMap int V) {
   return mapConst(v)
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression mapConst<K>(v) has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 /-! ## Must-fail twins

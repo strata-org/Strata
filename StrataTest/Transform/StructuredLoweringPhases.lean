@@ -72,14 +72,14 @@ private def loopWithInit : Program :=
 /-! ### Loop-init hoist -/
 
 /--
-info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+info: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 -/
 #guard_msgs (whitespace := lax) in
 #eval IO.println (factNames loopWithInit)
 
 /--
 info: changed: true
-facts: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCFGBodies, noCalls, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -89,7 +89,7 @@ claims hold: true
 
 /--
 info: changed: false
-facts: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -110,7 +110,7 @@ claims hold: true
 
 /--
 info: changed: true
-facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs in
@@ -120,7 +120,7 @@ claims hold: true
 
 /--
 info: changed: false
-facts: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCFGBodies, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -169,7 +169,7 @@ preceding `_`, are accepted. -/
 
 /--
 info: changed: true
-facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, noInits, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -181,7 +181,7 @@ accepted. -/
 
 /--
 info: changed: true
-facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, staticSingleAssignment, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, hasObligationForm, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, noCFGCycles, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs (whitespace := lax) in
@@ -194,7 +194,7 @@ The hoist establishes `loopBodyNoInits`, which the lowering requires. -/
 
 /--
 info: changed: true
-facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, varsNotFunctions, onlySmtStrings
+facts: wellFormedCalls, noCalls, noLoops, noLoopInvariants, noLoopMeasures, uniqueInits, loopBodyNoInits, noBetaRedexes, noLambdas, noPrecondsFromFuncs, noNondetGuards, noProcedureContracts, noPolymorphicProcedures, noPolymorphicLemmas, noPolymorphicFunctions, treeForm, exitsCovered, armsHaveObligations, varsNotFunctions, onlySmtStrings, noAssertOnlyCheckAssume
 claims hold: true
 -/
 #guard_msgs in

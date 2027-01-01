@@ -50,4 +50,6 @@ procedure isOdd(n: int) returns (r: bool)
 {
   if n == 0 then { r := true } else { r := isEven(n - 1) }
 };
+// current cortex-verify: missing L14 error: postcondition does not hold
+// current cortex-verify: extra L14 error: postcondition could not be proved
 #end

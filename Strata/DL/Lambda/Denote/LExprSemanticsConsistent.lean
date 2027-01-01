@@ -10,6 +10,8 @@ import all Strata.DL.Lambda.LTyProps
 import all Strata.DL.Lambda.LExprEvalSound
 import all Strata.DL.Lambda.LExprType
 import all Strata.DL.Lambda.Denote.LExprDenoteEq
+import Strata.DL.Lambda.DenoteEval.LExprDenoteBeta
+import all Strata.DL.Lambda.LExprTypedBeta
 
 /-!
 ## Operational Semantics Consistency
@@ -48,6 +50,18 @@ bodies, whose parameters are replaced by the arguments, rather than bodies
 - `StepStar.type_preservedOn`, `StepStar.denote_preservedAt`
 - `eval_denote_soundAt` — `LExpr.eval` preserves denotation at `vt`; `FactoryG.EvalSoundWF` bundles
   its factory conditions
+
+### In an open context
+The results at one type-variable valuation follow from versions for expressions typed in a
+context `Δ`, at every bound-variable valuation of `Δ`. They ask of the concrete evaluators only
+that they preserve well-typedness in `Δ` (`FactoryG.StepWFIn`, implied at the empty context by
+`FactoryG.StepWFOn`: `FactoryG.StepWFOn.toIn_nil`) and denote consistently with `opInterp` on
+expressions typed in `Δ` (`FactoryG.EvalInterpConsistentIn`, implied at the empty context by
+`FactoryG.InterpConsistent`: `FactoryG.InterpConsistent.evalIn_nil`), and of the function bodies
+that they denote consistently with `opInterp` (`FactoryG.BodyInterpConsistent`).
+- `Step.type_preservedOpenWith`, `Step.denote_preservedOpenAt`
+- `StepStar.type_preservedOpenOn`, `StepStar.denote_preservedOpenAt`
+- `eval_denote_soundOpenAt` — `LExpr.eval` preserves denotation in `Δ`
 -/
 
 namespace Lambda
@@ -173,6 +187,59 @@ have them. -/
 public def FactoryG.EvalSoundWF [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
   FactoryG.EvalSoundWFS F
 
+/-- The concrete evaluator `ceval` of `f` is consistent with `opInterp` on expressions typed in
+the context `Δ`: whenever `ceval md opTy argExprs = some resultExpr`, where `opTy` is the
+function's type instantiated by a type substitution `tySubst` (`LFuncG.instTy`), every datatype
+value in the constants of the arguments and of the result names a constructor of the factory `F`
+(`LExpr.CtorsIn`), and all expressions are well-typed in `Δ` at the instantiated types, then under
+every bound-variable valuation of `Δ` the denotation of the result equals the interpretation of
+the op applied to the denotations of the arguments. -/
+def LFuncG.InterpConsistentEvalIn [DecidableEq T.IDMeta]
+    (F : @Factory T) (Δ : List LMonoTy) (f : LFunc T) (ceval : ConcreteEval T) : Prop :=
+  ∀ (vt : TyVarVal) (fvarVal : FreeVarVal T tcInterp) (bvarVal : BVarVal tcInterp vt Δ)
+    (md : T.Metadata) (tySubst : Subst) (argExprs : List (LExprM T))
+    (resultExpr : LExprM T),
+  let instInputTys := (List.map Prod.snd f.inputs).map (LMonoTy.subst tySubst)
+  let instOutputTy := LMonoTy.subst tySubst f.output
+  ceval md (some (f.instTy tySubst)) argExprs = some resultExpr →
+  (∀ a ∈ argExprs, a.CtorsIn F) → resultExpr.CtorsIn F →
+  let inputSorts := instInputTys.map (LMonoTy.substTyVars vt)
+  let outputSort := LMonoTy.substTyVars vt instOutputTy
+  let fullSort := LSort.mkArrow outputSort inputSorts
+  ∀ (h_args : List.Rel₂ (LExpr.HasTypeA Δ) argExprs instInputTys)
+    (h_result : LExpr.HasTypeA Δ resultExpr instOutputTy),
+  LExpr.denote tcInterp opInterp fvarVal vt bvarVal resultExpr instOutputTy h_result =
+    SortDenote.applyArgs tcInterp (opInterp f.name.name fullSort)
+      (denoteArgs tcInterp opInterp fvarVal vt bvarVal argExprs instInputTys h_args)
+
+/-- Every concrete evaluator of the factory `F` is consistent with `opInterp` on expressions
+typed in the context `Δ` (`LFuncG.InterpConsistentEvalIn`). -/
+def FactoryG.EvalInterpConsistentIn [DecidableEq T.IDMeta] (F : @Factory T)
+    (Δ : List LMonoTy) : Prop :=
+  ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
+    LFuncG.InterpConsistentEvalIn tcInterp opInterp F Δ (F[f]) ceval
+
+/-- A factory consistent with `opInterp` has concrete evaluators consistent with `opInterp` on
+expressions typed in the empty context. -/
+theorem FactoryG.InterpConsistent.evalIn_nil [DecidableEq T.IDMeta] {F : @Factory T}
+    (hF : FactoryG.InterpConsistent tcInterp opInterp F) :
+    FactoryG.EvalInterpConsistentIn tcInterp opInterp F [] := by
+  intro f hf ceval hc vt fvarVal bvarVal
+  cases bvarVal
+  exact hF.2 f hf ceval hc vt fvarVal
+
+/-- The factory's concrete evaluators preserve well-typedness in the context `Δ`: if `ceval`
+returns a result at the function's instantiated type (`LFuncG.instTy`) and the arguments are
+well-typed in `Δ` at the instantiated input types, then the result is well-typed in `Δ` at the
+instantiated output type. -/
+def FactoryG.EvalWellTypedIn [DecidableEq T.IDMeta] (F : @Factory T) (Δ : List LMonoTy) : Prop :=
+  ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
+    ∀ (md : T.Metadata) (args : List (LExprM T)) (result : LExprM T) (tySubst : Subst),
+      ceval md (some ((F[f]).instTy tySubst)) args = some result →
+      List.Rel₂ (LExpr.HasTypeA Δ) args
+        ((F[f]).inputs.map Prod.snd |>.map (LMonoTy.subst tySubst)) →
+      LExpr.HasTypeA Δ result (LMonoTy.subst tySubst (F[f]).output)
+
 /-- `FactoryG.EvalOpsConsistent` implies its form on `OpsConsistent` arguments. -/
 theorem FactoryG.EvalOpsConsistent.on [DecidableEq T.IDMeta] {F : @Factory T}
     (h : FactoryG.EvalOpsConsistent F) : FactoryG.EvalOpsConsistentOn F :=
@@ -200,6 +267,31 @@ theorem FactoryG.BodyAnnotated.inline [DecidableEq T.IDMeta] {F : @Factory T}
 theorem FactoryG.StepWF.toOn [DecidableEq T.IDMeta] {F : @Factory T}
     {tyMap : Map T.Identifier LMonoTy} (h : FactoryG.StepWF F tyMap) : FactoryG.StepWFOn F tyMap :=
   ⟨h.wt, h.evalWt, h.bodyOps.on, h.evalOps.on, h.bodyAnnot.inline, h.evalAnnot.on⟩
+
+/-- Every function body of the factory `F` is consistent with `opInterp`
+(`LFuncG.InterpConsistentBody`): the first half of `FactoryG.InterpConsistent`, without the
+concrete evaluators. -/
+def FactoryG.BodyInterpConsistent [DecidableEq T.IDMeta] (F : @Factory T) : Prop :=
+  ∀ (f : String), (hf : f ∈ F) → ∀ body, (F[f]).body = some body →
+    LFuncG.InterpConsistentBody tcInterp opInterp (F[f]) body
+
+/-- The factory conditions of `FactoryG.StepWFOn` for expressions typed in the context `Δ`: the
+concrete evaluators preserve well-typedness in `Δ` (`FactoryG.EvalWellTypedIn`), and the other
+conditions are those of `FactoryG.StepWFOn`. -/
+structure FactoryG.StepWFIn [DecidableEq T.IDMeta] (F : @Factory T)
+    (tyMap : Map T.Identifier LMonoTy) (Δ : List LMonoTy) : Prop where
+  wt : FactoryG.WellTyped F
+  evalWt : FactoryG.EvalWellTypedIn F Δ
+  bodyOps : FactoryG.BodyOpsConsistentOn F
+  evalOps : FactoryG.EvalOpsConsistentOn F
+  bodyAnnot : FactoryG.BodyInlineAnnotated F tyMap
+  evalAnnot : FactoryG.EvalAnnotatedOn F tyMap
+
+/-- `FactoryG.StepWFOn` implies `FactoryG.StepWFIn` at the empty context. -/
+theorem FactoryG.StepWFOn.toIn_nil [DecidableEq T.IDMeta] {F : @Factory T}
+    {tyMap : Map T.Identifier LMonoTy} (h : FactoryG.StepWFOn F tyMap) :
+    FactoryG.StepWFIn F tyMap [] :=
+  ⟨h.wt, h.evalWt, h.bodyOps, h.evalOps, h.bodyAnnot, h.evalAnnot⟩
 
 /-! ### State substitution and denotation -/
 
@@ -476,6 +568,355 @@ private theorem substFvarsFromEnv_denote_preserved
 
 /-! ### Step relation preserves denotation -/
 
+/-- If `e₁` steps to `e₂` under a factory `F` and environment `env`, and both are well-typed at
+the same type `τ` in the context `Δ`, then they have the same denotation under every
+bound-variable valuation `bvarVal` of `Δ`.
+
+The assumptions are those of `Step.denote_preservedAt`, with `hF` in two parts:
+- `hFbody`: the factory's function bodies denote consistently with `opInterp`
+  (`FactoryG.BodyInterpConsistent`);
+- `hFeval`: the factory's concrete evaluators denote consistently with `opInterp` on arguments
+  typed in `Δ` (`FactoryG.EvalInterpConsistentIn`). -/
+theorem Step.denote_preservedOpenAt
+    {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ)
+    (hstep : Step F env e₁ e₂)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (h₂ : LExpr.HasTypeA Δ e₂ τ)
+    (hFbody : FactoryG.BodyInterpConsistent tcInterp opInterp F)
+    (hFeval : FactoryG.EvalInterpConsistentIn tcInterp opInterp F Δ)
+    (hFwt : FactoryG.WellTyped F)
+    (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
+    (hOps : OpsConsistent F e₁)
+    (hOps₂ : OpsConsistent F e₂)
+    (hFwf : FactoryWF F)
+    (hcwf : FactoryG.ConstrWellFormed F tf)
+    (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
+    (htfwf : TypeFactoryWF tf)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvTy : Env.Typed env)
+    (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
+    : LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₁ τ h₁ =
+      LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₂ τ h₂ := by
+  induction hstep generalizing τ with
+  | expand_fvar x e henv =>
+    cases h₁ with
+    | read =>
+      obtain ⟨ty, hty⟩ := hEnvTy.cover x e henv
+      obtain rfl : τ = ty := hAnnot ty hty
+      have h_wt := hEnvTy.wt x e τ henv hty
+      rw [denote_fvar, denote_replaceMetadata1, denote_irrel_of_lcAt tcInterp opInterp fvarVal vt
+        (hEnvLC x e henv) _ h_wt bvarVal .nil]
+      exact (hEnv x _ _ henv h_wt).symm
+  | beta e1 v2 eres heq =>
+    subst heq
+    cases h₁
+    rename_i aty htyv2 htyabs
+    cases htyabs with
+    | abs =>
+      rename_i h_body
+      rw [denote_app bvarVal (.abs h_body) htyv2, denote_abs bvarVal h_body]
+      exact (denote_betaReduceK tcInterp opInterp fvarVal vt bvarVal (s := fun _ => v2)
+        (fun _ => htyv2) (fun _ => rfl) e1 (Δa := []) .nil h_body h₂).symm
+  | reduce_2 v1 e2 e2' hstep' ih =>
+    cases h₁ with
+    | app h_fn h_arg =>
+      cases h₂ with
+      | app h_fn' h_arg' =>
+        have haty := HasTypeA_unique h_fn h_fn'
+        cases haty
+        rw [denote_app bvarVal h_fn h_arg, denote_app bvarVal h_fn' h_arg']
+        congr 1
+        rw [ih h_arg h_arg' hOps.2 hOps₂.2 hAnnot.2]
+  | reduce_1 e1 e1' e2 hstep' ih =>
+    cases h₁ with
+    | app h_fn h_arg =>
+      cases h₂ with
+      | app h_fn' h_arg' =>
+        have haty := HasTypeA_unique h_arg h_arg'
+        subst haty
+        rw [denote_app bvarVal h_fn h_arg, denote_app bvarVal h_fn' h_arg']
+        congr 1
+        rw [ih h_fn h_fn' hOps.1 hOps₂.1 hAnnot.1]
+  | ite_reduce_then ethen eelse =>
+    cases h₁ with
+    | ite h_c h_t h_e =>
+      rw [denote_ite bvarVal h_c h_t h_e]
+      have hc : LExpr.denote tcInterp opInterp fvarVal vt bvarVal
+          (.const _ (.boolConst true)) .bool h_c = true := denote_boolConst _ _ _ _ _ _
+      rw [hc]; rfl
+  | ite_reduce_else ethen eelse =>
+    cases h₁ with
+    | ite h_c h_t h_e =>
+      rw [denote_ite bvarVal h_c h_t h_e]
+      have hc : LExpr.denote tcInterp opInterp fvarVal vt bvarVal
+          (.const _ (.boolConst false)) .bool h_c = false := denote_boolConst _ _ _ _ _ _
+      rw [hc]; rfl
+  | ite_reduce_cond econd econd' ethen eelse hstep' ih =>
+    cases h₁ with
+    | ite h_c h_t h_e =>
+      cases h₂ with
+      | ite h_c' h_t' h_e' =>
+        rw [denote_ite bvarVal h_c h_t h_e, denote_ite bvarVal h_c' h_t' h_e']
+        rw [ih h_c h_c' hOps.1 hOps₂.1 hAnnot.1]
+  | ite_reduce_then_branch econd ethen ethen' eelse hstep' ih =>
+    cases h₁ with
+    | ite h_c h_t h_e =>
+      cases h₂ with
+      | ite h_c' h_t' h_e' =>
+        rw [denote_ite bvarVal h_c h_t h_e, denote_ite bvarVal h_c' h_t' h_e']
+        rw [ih h_t h_t' hOps.2.1 hOps₂.2.1 hAnnot.2.1]
+  | ite_reduce_else_branch econd ethen eelse eelse' hstep' ih =>
+    cases h₁ with
+    | ite h_c h_t h_e =>
+      cases h₂ with
+      | ite h_c' h_t' h_e' =>
+        rw [denote_ite bvarVal h_c h_t h_e, denote_ite bvarVal h_c' h_t' h_e']
+        rw [ih h_e h_e' hOps.2.2 hOps₂.2.2 hAnnot.2.2]
+  | eq_reduce_true e1 e2 heql =>
+    cases h₁ with
+    | eq h_1 h_2 =>
+      rw [denote_eq_true bvarVal h_1 h_2 _
+          (eql_true_implies_denote_eqOpen tcInterp opInterp fvarVal vt bvarVal h_1 h_2
+            hOps.1 hOps.2 hFwf hcwf heql)]
+      exact (denote_boolConst _ _ _ _ _ _).symm
+  | eq_reduce_false e1 e2 heql =>
+    cases h₁ with
+    | eq h_1 h_2 =>
+      rw [denote_eq_false bvarVal h_1 h_2 _
+          (eql_false_implies_denote_neOpen tcInterp opInterp fvarVal vt bvarVal h_1 h_2
+            hOps.1 hOps.2 hFwf hcwf htfwf heql hConstrIC)]
+      exact (denote_boolConst _ _ _ _ _ _).symm
+  | eq_reduce_lhs e1 e1' e2 hstep' ih =>
+    cases h₁ with
+    | eq h_1 h_2 =>
+      cases h₂ with
+      | eq h_1' h_2' =>
+        have hty := HasTypeA_unique h_2 h_2'; subst hty
+        have ih_eq := ih h_1 h_1' hOps.1 hOps₂.1 hAnnot.1
+        by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt bvarVal e1 _ h_1 =
+            LExpr.denote tcInterp opInterp fvarVal vt bvarVal e2 _ h_2
+        · rw [denote_eq_true bvarVal h_1 h_2 _ heq,
+              denote_eq_true bvarVal h_1' h_2' _ (by rw [← ih_eq]; exact heq)]
+        · rw [denote_eq_false bvarVal h_1 h_2 _ heq,
+              denote_eq_false bvarVal h_1' h_2' _ (by rw [← ih_eq]; exact heq)]
+  | eq_reduce_rhs v1 e2 e2' hstep' ih =>
+    cases h₁ with
+    | eq h_1 h_2 =>
+      cases h₂ with
+      | eq h_1' h_2' =>
+        have hty := HasTypeA_unique h_1 h_1'; subst hty
+        have ih_eq := ih h_2 h_2' hOps.2 hOps₂.2 hAnnot.2
+        by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt bvarVal v1 _ h_1 =
+            LExpr.denote tcInterp opInterp fvarVal vt bvarVal e2 _ h_2
+        · rw [denote_eq_true bvarVal h_1 h_2 _ heq,
+              denote_eq_true bvarVal h_1' h_2' _ (by rw [← ih_eq]; exact heq)]
+        · rw [denote_eq_false bvarVal h_1 h_2 _ heq,
+              denote_eq_false bvarVal h_1' h_2' _ (by rw [← ih_eq]; exact heq)]
+  | abs_subst_fvars body x hfv =>
+    cases h₁ with
+    | abs h_body =>
+      cases h₂ with
+      | abs h_subst_body =>
+        rw [denote_abs bvarVal h_body, denote_abs bvarVal h_subst_body]
+        funext v
+        exact substFvarsFromEnv_denote_preservedAt tcInterp opInterp fvarVal vt
+          h_body h_subst_body hEnv hEnvLC hEnvTy hAnnot
+  | quant_subst_fvars_body tr body x hfv =>
+    cases h₁ with
+    | quant h_tr h_body =>
+      cases h₂ with
+      | quant h_tr' h_subst_body =>
+        exact denote_quant_congr h_body h_subst_body _ _ fun v =>
+          substFvarsFromEnv_denote_preservedAt tcInterp opInterp fvarVal vt
+            (bvarVal := .cons v bvarVal) h_body h_subst_body hEnv hEnvLC hEnvTy hAnnot.2
+  | quant_subst_fvars_trigger tr body x hfv =>
+    cases h₁ with
+    | quant h_tr h_body =>
+      cases h₂ with
+      | quant h_tr' h_body' =>
+        exact denote_quant_congr h_body h_body' _ _ fun _ => rfl
+  | expand_fn e callee fnbody new_body args fn tySubst hcall hbody htySubst heq =>
+    -- Step 1: Decompose the call
+    obtain ⟨argTys, ty_op, m, name, h_args, hty_op, h_callee_eq, h_denote_e⟩ :=
+      callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bvarVal hcall h₁
+    -- Step 2: Extract from OpsConsistent
+    obtain ⟨tySubst', htySubst', h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
+    rw [h_callee_eq] at htySubst htySubst'
+    have htySubst'_ct := LFuncG.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
+    have h_tySubst_eq : tySubst' = tySubst := Option.some.inj (htySubst'_ct.symm.trans htySubst)
+    subst h_tySubst_eq
+    have h_ty_op_val := h_ty_op_eq m name ty_op h_callee_eq
+    -- Step 3: Decompose into τ and argTys
+    have h_subst_arrow := subst_mkArrow' tySubst' fn.output (fn.inputs.map Prod.snd)
+    rw [h_subst_arrow] at h_ty_op_val
+    rw [hty_op] at h_ty_op_val
+    have h_len :
+        argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst')).length := by
+      simp only [List.length_map]
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans
+        (List.length_map _).symm
+    have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
+    -- Step 4: Define vt'
+    let vt' : TyVarVal := fun x => match tySubst'.find? x with
+      | some t => LMonoTy.substTyVars vt t | none => vt x
+    -- Step 5-6: Sort equalities
+    have h_sorts_eq : argTys.map (LMonoTy.substTyVars vt) =
+        (fn.inputs.map (fun (id, ty) => (id, LMonoTy.substTyVars vt' ty))).map Prod.snd := by
+      rw [h_argTys_eq]; simp only [List.map_map (l := fn.inputs)]
+      exact List.map_congr_left fun x _ => substTyVars_subst vt tySubst' x.snd
+    -- Step 7: Factory consistency
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+    rw [h_callee_eq] at h_callee_op; cases h_callee_op
+    -- h_get : F[name.name]? = some fn
+    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
+    have h_body_wt := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).1
+    have h_annot := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).2
+    have h_icb := h_fn_eq ▸ hFbody name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)
+    let bindings_vt' := fn.inputs.map (fun (id, ty) => (id, LMonoTy.substTyVars vt' ty))
+    let da := denoteArgs tcInterp opInterp fvarVal vt bvarVal args argTys h_args
+    have h_icb_inst := h_icb vt' fvarVal h_body_wt (HList.cast (h_fn_eq ▸ h_sorts_eq) da)
+    -- Step 8: Connect the two applyArgs calls
+    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
+    let inputSorts_vt' := bindings_vt'.map Prod.snd
+    let fullSort_vt' := LSort.mkArrow (LMonoTy.substTyVars vt' fn.output) inputSorts_vt'
+    have h_sort_connect : LMonoTy.substTyVars vt ty_op = fullSort_vt' := by
+      have h_tv := h_ty_op_eq m name ty_op h_callee_eq
+      rw [h_tv, substTyVars_subst vt tySubst' (fn.output.mkArrow' (fn.inputs.map Prod.snd)),
+          substTyVars_mkArrow']
+      congr 1
+      simp only [inputSorts_vt', bindings_vt', List.map_map (l := fn.inputs)]
+      rfl
+    have h_ret_eq : LMonoTy.substTyVars vt' fn.output = LMonoTy.substTyVars vt τ := by
+      rw [h_τ_eq]; exact (substTyVars_subst vt tySubst' fn.output).symm
+    -- Step 9: Use applyArgs_cast_eq to connect h_denote_e with h_icb_inst
+    have h_td : TyDenote tcInterp vt' fn.output = TyDenote tcInterp vt τ :=
+      congrArg (SortDenote tcInterp) h_ret_eq
+    -- Part A: denote e = cast h_td (denote vt' fnbody)
+    have h_partA : LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h₁ =
+        cast h_td (LExpr.denote tcInterp opInterp
+          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da))
+          vt' .nil fnbody fn.output h_body_wt) := by
+      rw [h_denote_e]
+      rw [← h_icb_inst, h_fn_name]
+      subst hty_op
+      have h := applyArgs_cast_eq
+        (substTyVars_mkArrow' vt τ argTys) h_sort_connect
+        h_sorts_eq h_ret_eq.symm
+        (opInterp name.name (LMonoTy.substTyVars vt (τ.mkArrow' argTys))) da
+      grind
+    -- Part B: use denote_applyTypeSubst
+    have h_applyTypeSubst_wt : LExpr.HasTypeA [] (fnbody.applyTypeSubst tySubst')
+        (LMonoTy.subst tySubst' fn.output) :=
+      applyTypeSubst_typeCheck tySubst' h_body_wt
+    have h_td2 : TyDenote tcInterp vt (LMonoTy.subst tySubst' fn.output) =
+        TyDenote tcInterp vt' fn.output := by
+      rw [h_τ_eq] at h_td; exact h_td.symm
+    have h_partB := denote_applyTypeSubst (tcInterp := tcInterp) (opInterp := opInterp)
+      (fvarVal := fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da))
+      (rfl : vt' = fun x => match tySubst'.find? x with
+        | some t => LMonoTy.substTyVars vt t | none => vt x)
+      h_body_wt h_applyTypeSubst_wt h_td2
+    -- Derive: cast h_td2 (denote vt (applyTypeSubst ...)) = denote vt' fnbody
+    have h_partB' : cast h_td2
+        (LExpr.denote tcInterp opInterp
+          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da)) vt .nil
+          (fnbody.applyTypeSubst tySubst') (LMonoTy.subst tySubst' fn.output)
+          h_applyTypeSubst_wt) =
+        LExpr.denote tcInterp opInterp
+          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da)) vt' .nil fnbody fn.output
+          h_body_wt := by
+      rw [h_partB]; simp [cast_cast, cast_eq]
+    rw [h_partA, ← h_partB']
+    simp only [cast_cast]
+    subst h_τ_eq heq
+    simp only [cast_eq]
+    -- The instantiated body is typed in `[]`, so it is locally closed; move its denotation
+    -- from `[]` to `Δ` (`denote_irrel_of_lcAt`)
+    have h_lc := HasTypeA_nil_lcAt h_applyTypeSubst_wt
+    have h_wtΔ : LExpr.HasTypeA Δ (fnbody.applyTypeSubst tySubst')
+        (LMonoTy.subst tySubst' fn.output) := HasTypeA_weaken h_applyTypeSubst_wt h_lc
+    rw [denote_irrel_of_lcAt tcInterp opInterp _ vt h_lc h_applyTypeSubst_wt h_wtΔ .nil bvarVal]
+    -- Part C: use substFvarsLifting_denote
+    have h_arity := FactoryG.callOfLFunc_arity hcall
+    have h_keys_len : fn.inputs.keys.length = args.length := by
+      rw [ListMap.keys_eq_map_fst]; exact (List.length_map _).trans h_arity.symm
+    have h_zip_fst : (fn.inputs.keys.zip args).map Prod.fst = fn.inputs.keys :=
+      zip_map_fst_eq _ _ h_keys_len
+    have h_zip_snd : (fn.inputs.keys.zip args).map Prod.snd = args :=
+      zip_map_snd_eq _ _ h_keys_len
+    have h_keys : (fn.inputs.keys.zip args).map Prod.fst = bindings_vt'.map Prod.fst := by
+      rw [h_zip_fst]
+      simp only [bindings_vt', ListMap.keys_eq_map_fst, List.map_map (l := fn.inputs)]
+      rfl
+    have h_len : (fn.inputs.keys.zip args).length = bindings_vt'.length := by
+      simp [List.length_zip, h_keys_len, bindings_vt']; grind
+    have h_tys_len : argTys.length = (fn.inputs.keys.zip args).length := by
+      rw [List.length_zip, h_keys_len, Nat.min_self]; grind
+    have h_wt :
+        List.Rel₂ (LExpr.HasTypeA Δ) ((fn.inputs.keys.zip args).map Prod.snd) argTys := by
+      rw [h_zip_snd]; exact h_args
+    have h_denotes : HList.cast h_sorts_eq da = HList.cast h_sorts_eq.symm.symm
+        (denoteArgs tcInterp opInterp fvarVal vt bvarVal
+          ((fn.inputs.keys.zip args).map Prod.snd) argTys h_wt) := by
+      simp [h_zip_snd]; grind
+    have h_annot_subst : fvars_annotated_by
+        ((fn.inputs.keys.zip args).map Prod.fst |>.zip argTys)
+        (fnbody.applyTypeSubst tySubst') := by
+      rw [h_zip_fst, ListMap.keys_eq_map_fst, h_argTys_eq]
+      have h_map_eq : (fn.inputs.map Prod.fst).zip
+            (List.map (LMonoTy.subst tySubst') (fn.inputs.map Prod.snd)) =
+          fn.inputs.map (fun (k, v) => (k, LMonoTy.subst tySubst' v)) := by
+        rw [List.map_map (l := fn.inputs)]
+        induction fn.inputs with
+        | nil => rfl
+        | cons h t ih => simp [ih]
+      rw [h_map_eq]
+      exact applyTypeSubst_fvars_annotated h_annot
+    symm
+    exact substFvarsLifting_denote tcInterp opInterp fvarVal vt
+      bvarVal h_wtΔ h₂
+      (HList.cast h_sorts_eq da)
+      h_keys h_len h_tys_len h_sorts_eq.symm h_wt h_denotes h_annot_subst
+  | eval_fn e callee e' args fn denotefn hcall heval hresult =>
+    rename_i step_md
+    -- Step 1: Decompose the call
+    obtain ⟨argTys, ty_op, md, name, h_args, hty_op, h_callee_eq, h_denote_e⟩ :=
+      callOfLFunc_denoteOpen tcInterp opInterp fvarVal vt bvarVal hcall h₁
+    -- Step 2: Extract tySubst from OpsConsistent
+    obtain ⟨tySubst, htySubst, h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
+    -- Step 3: Derive τ = subst tySubst fn.output and argTys = instInputTys
+    have h_ty_op_val := h_ty_op_eq md name ty_op h_callee_eq
+    have h_subst_arrow := subst_mkArrow' tySubst fn.output (fn.inputs.map Prod.snd)
+    rw [h_subst_arrow] at h_ty_op_val
+    rw [hty_op] at h_ty_op_val
+    have h_len :
+        argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst)).length := by
+      simp only [List.length_map]
+      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans
+        (List.length_map _).symm
+    have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
+    -- Step 4: Get the evaluator's consistency in `Δ` from `hFeval`
+    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
+    rw [h_callee_eq] at h_callee_op; cases h_callee_op
+    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
+    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
+    have h_ice := h_fn_eq ▸ hFeval name.name h_fn_mem_str denotefn (h_fn_eq ▸ heval)
+    -- Step 5: Instantiate it
+    subst h_τ_eq h_argTys_eq
+    rw [h_callee_eq, hty_op] at hresult
+    have h_ceval := hresult.symm
+    have h_ice_inst := h_ice vt fvarVal bvarVal step_md tySubst args e' h_ceval
+      (fun a ha => (OpsConsistent_callOfLFunc_args hOps hcall a ha).ctorsIn)
+      hOps₂.ctorsIn h_args h₂
+    -- Step 6-7: Connect and conclude
+    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
+    rw [h_denote_e, h_ice_inst, h_fn_name]
+    congr 1
+    subst hty_op
+    grind
+
 /-- If `e₁` steps to `e₂` under a factory `F` and environment `env`, and both
 are well-typed at the same type `τ`, then they have the same denotation.
 
@@ -512,321 +953,10 @@ theorem Step.denote_preservedAt
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
-      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ := by
-  induction hstep generalizing τ with
-  | expand_fvar x e henv =>
-    cases h₁ with
-    | read =>
-      rw [denote_fvar, denote_replaceMetadata1]
-      exact (hEnv x _ _ henv (HasTypeA_of_replaceMetadata1 _ h₂)).symm
-  | beta e1 v2 eres heq =>
-    subst heq
-    cases h₁
-    rename_i aty htyv2 htyabs
-    cases htyabs with
-    | abs =>
-      rename_i h_body
-      have hb := LExpr.betaReduce_eq_subst_of_lc (by simpa using HasTypeA_lcAt h_body)
-        (HasTypeA_nil_lcAt htyv2)
-      rw [denote_app .nil (.abs h_body) htyv2, denote_abs .nil h_body,
-        denote_congr_expr tcInterp opInterp fvarVal vt hb h₂ (hb ▸ h₂)]
-      exact (subst_denote tcInterp opInterp fvarVal vt h_body htyv2 (hb ▸ h₂)
-              (HasTypeA_nil_lcAt htyv2)).symm
-  | reduce_2 v1 e2 e2' hstep' ih =>
-    cases h₁ with
-    | app h_fn h_arg =>
-      cases h₂ with
-      | app h_fn' h_arg' =>
-        have haty := HasTypeA_unique h_fn h_fn'
-        cases haty
-        rw [denote_app .nil h_fn h_arg,
-            denote_app .nil h_fn' h_arg']
-        congr 1
-        rw[ih h_arg h_arg' hOps.2 hOps₂.2 hAnnot.2]
-  | reduce_1 e1 e1' e2 hstep' ih =>
-    cases h₁ with
-    | app h_fn h_arg =>
-      cases h₂ with
-      | app h_fn' h_arg' =>
-        have haty := HasTypeA_unique h_arg h_arg'
-        subst haty
-        rw [denote_app .nil h_fn h_arg,
-            denote_app .nil h_fn' h_arg']
-        congr 1
-        rw[ih h_fn h_fn' hOps.1 hOps₂.1 hAnnot.1]
-  | ite_reduce_then ethen eelse =>
-    cases h₁ with
-    | ite h_c h_t h_e =>
-      rw [denote_ite .nil h_c h_t h_e]
-      have hc: LExpr.denote tcInterp opInterp fvarVal vt .nil
-          (.const _ (.boolConst true)) .bool h_c = true := denote_boolConst _ _ _ _ _ _
-      rw [hc]; rfl
-  | ite_reduce_else ethen eelse =>
-    cases h₁ with
-    | ite h_c h_t h_e =>
-      rw [denote_ite .nil h_c h_t h_e]
-      have hc : LExpr.denote tcInterp opInterp fvarVal vt .nil
-          (.const _ (.boolConst false)) .bool h_c = false := denote_boolConst _ _ _ _ _ _
-      rw [hc]; rfl
-  | ite_reduce_cond econd econd' ethen eelse hstep' ih =>
-    cases h₁ with
-    | ite h_c h_t h_e =>
-      cases h₂ with
-      | ite h_c' h_t' h_e' =>
-        rw [denote_ite .nil h_c h_t h_e,
-            denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_c h_c' hOps.1 hOps₂.1 hAnnot.1]
-  | ite_reduce_then_branch econd ethen ethen' eelse hstep' ih =>
-    cases h₁ with
-    | ite h_c h_t h_e =>
-      cases h₂ with
-      | ite h_c' h_t' h_e' =>
-        rw [denote_ite .nil h_c h_t h_e,
-            denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_t h_t' hOps.2.1 hOps₂.2.1 hAnnot.2.1]
-  | ite_reduce_else_branch econd ethen eelse eelse' hstep' ih =>
-    cases h₁ with
-    | ite h_c h_t h_e =>
-      cases h₂ with
-      | ite h_c' h_t' h_e' =>
-        rw [denote_ite .nil h_c h_t h_e,
-            denote_ite .nil h_c' h_t' h_e']
-        rw [ih h_e h_e' hOps.2.2 hOps₂.2.2 hAnnot.2.2]
-  | eq_reduce_true e1 e2 heql =>
-    cases h₁ with
-    | eq h_1 h_2 =>
-      rw [denote_eq_true .nil h_1 h_2 _
-          (eql_true_implies_denote_eq tcInterp opInterp fvarVal vt h_1 h_2
-            hOps.1 hOps.2 hFwf hcwf heql)]
-      exact (denote_boolConst _ _ _ _ _ _).symm
-  | eq_reduce_false e1 e2 heql =>
-    cases h₁ with
-    | eq h_1 h_2 =>
-      rw [denote_eq_false .nil h_1 h_2 _
-          (eql_false_implies_denote_ne tcInterp opInterp fvarVal vt h_1 h_2
-            hOps.1 hOps.2 hFwf hcwf htfwf heql hConstrIC)]
-      exact (denote_boolConst _ _ _ _ _ _).symm
-  | eq_reduce_lhs e1 e1' e2 hstep' ih =>
-    cases h₁ with
-    | eq h_1 h_2 =>
-      cases h₂ with
-      | eq h_1' h_2' =>
-        have hty := HasTypeA_unique h_2 h_2'; subst hty
-        have ih_eq := ih h_1 h_1' hOps.1 hOps₂.1 hAnnot.1
-        by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt .nil e1 _ h_1 =
-            LExpr.denote tcInterp opInterp fvarVal vt .nil e2 _ h_2
-        · rw [denote_eq_true .nil h_1 h_2 _ heq,
-              denote_eq_true .nil h_1' h_2' _
-                (by rw [← ih_eq]; exact heq)]
-        · rw [denote_eq_false .nil h_1 h_2 _ heq,
-              denote_eq_false .nil h_1' h_2' _
-                (by rw [← ih_eq]; exact heq)]
-  | eq_reduce_rhs v1 e2 e2' hstep' ih =>
-    cases h₁ with
-    | eq h_1 h_2 =>
-      cases h₂ with
-      | eq h_1' h_2' =>
-        have hty := HasTypeA_unique h_1 h_1'; subst hty
-        have ih_eq := ih h_2 h_2' hOps.2 hOps₂.2 hAnnot.2
-        by_cases heq : LExpr.denote tcInterp opInterp fvarVal vt .nil v1 _ h_1 =
-            LExpr.denote tcInterp opInterp fvarVal vt .nil e2 _ h_2
-        · rw [denote_eq_true .nil h_1 h_2 _ heq,
-              denote_eq_true .nil h_1' h_2' _
-                (by rw [← ih_eq]; exact heq)]
-        · rw [denote_eq_false .nil h_1 h_2 _ heq,
-              denote_eq_false .nil h_1' h_2' _
-                (by rw [← ih_eq]; exact heq)]
-  | abs_subst_fvars body x hfv =>
-    cases h₁ with
-    | abs h_body =>
-      cases h₂ with
-      | abs h_subst_body =>
-        rw [denote_abs .nil h_body, denote_abs .nil h_subst_body]
-        funext v
-        exact substFvarsFromEnv_denote_preservedAt tcInterp opInterp fvarVal vt
-          h_body h_subst_body hEnv hEnvLC hEnvTy hAnnot
-  | quant_subst_fvars_body tr body x hfv =>
-    cases h₁ with
-    | quant h_tr h_body =>
-      cases h₂ with
-      | quant h_tr' h_subst_body =>
-        have h_body_eq : ∀ v, LExpr.denote tcInterp opInterp fvarVal vt (.cons v .nil)
-              body .bool h_body =
-            LExpr.denote tcInterp opInterp fvarVal vt (.cons v .nil)
-              (LExpr.substFvarsFromEnv env body) .bool h_subst_body :=
-          fun v => substFvarsFromEnv_denote_preservedAt tcInterp opInterp fvarVal vt
-            h_body h_subst_body hEnv hEnvLC hEnvTy hAnnot.2
-        exact denote_quant_congr h_body h_subst_body _ _ h_body_eq
-  | quant_subst_fvars_trigger tr body x hfv =>
-    cases h₁ with
-    | quant h_tr h_body =>
-      cases h₂ with
-      | quant h_tr' h_body' =>
-        exact denote_quant_congr h_body h_body' _ _ fun _ => rfl
-  | expand_fn e callee fnbody new_body args fn tySubst hcall hbody htySubst heq =>
-    -- Step 1: Decompose the call
-    obtain ⟨argTys, ty_op, m, name, h_args, hty_op, h_callee_eq, h_denote_e⟩ :=
-      callOfLFunc_denote tcInterp opInterp fvarVal vt hcall h₁
-    -- Step 2: Extract from OpsConsistent
-    obtain ⟨tySubst', htySubst', h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
-    rw [h_callee_eq] at htySubst htySubst'
-    have htySubst'_ct := LFuncG.computeTypeSubst_of_opTypeSubst (args := args) htySubst'
-    have h_tySubst_eq : tySubst' = tySubst := Option.some.inj (htySubst'_ct.symm.trans htySubst)
-    subst h_tySubst_eq
-    have h_ty_op_val := h_ty_op_eq m name ty_op h_callee_eq
-    -- Step 3: Decompose into τ and argTys
-    have h_subst_arrow := subst_mkArrow' tySubst' fn.output (fn.inputs.map Prod.snd)
-    rw [h_subst_arrow] at h_ty_op_val
-    rw [hty_op] at h_ty_op_val
-    have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst')).length := by
-      simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
-    have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
-    -- Step 4: Define vt'
-    let vt' : TyVarVal := fun x => match tySubst'.find? x with
-      | some t => LMonoTy.substTyVars vt t | none => vt x
-    -- Step 5-6: Sort equalities
-    have h_sorts_eq : argTys.map (LMonoTy.substTyVars vt) =
-        (fn.inputs.map (fun (id, ty) => (id, LMonoTy.substTyVars vt' ty))).map Prod.snd := by
-      rw [h_argTys_eq]; simp only [List.map_map (l := fn.inputs)]
-      exact List.map_congr_left fun x _ => substTyVars_subst vt tySubst' x.snd
-    -- Step 7: Factory consistency
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
-    rw [h_callee_eq] at h_callee_op; cases h_callee_op
-    -- h_get : F[name.name]? = some fn
-    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
-    have h_body_wt := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).1
-    have h_annot := h_fn_eq ▸ (hFwt name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)).2
-    have h_icb := h_fn_eq ▸ hF.1 name.name h_fn_mem_str fnbody (h_fn_eq ▸ hbody)
-    let bindings_vt' := fn.inputs.map (fun (id, ty) => (id, LMonoTy.substTyVars vt' ty))
-    let da := denoteArgs tcInterp opInterp fvarVal vt .nil args argTys h_args
-    have h_icb_inst := h_icb vt' fvarVal h_body_wt (HList.cast (h_fn_eq ▸ h_sorts_eq) da)
-    -- Step 8: Connect the two applyArgs calls
-    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
-    let inputSorts_vt' := bindings_vt'.map Prod.snd
-    let fullSort_vt' := LSort.mkArrow (LMonoTy.substTyVars vt' fn.output) inputSorts_vt'
-    have h_sort_connect : LMonoTy.substTyVars vt ty_op = fullSort_vt' := by
-      have h_tv := h_ty_op_eq m name ty_op h_callee_eq
-      rw [h_tv, substTyVars_subst vt tySubst' (fn.output.mkArrow' (fn.inputs.map Prod.snd)),
-          substTyVars_mkArrow']
-      congr 1
-      simp only [inputSorts_vt', bindings_vt', List.map_map (l := fn.inputs)]
-      rfl
-    have h_ret_eq : LMonoTy.substTyVars vt' fn.output = LMonoTy.substTyVars vt τ := by
-      rw [h_τ_eq]; exact (substTyVars_subst vt tySubst' fn.output).symm
-    -- Step 8: Use applyArgs_cast_eq to connect h_denote_e with h_icb_inst
-    have h_td : TyDenote tcInterp vt' fn.output = TyDenote tcInterp vt τ :=
-      congrArg (SortDenote tcInterp) h_ret_eq
-    -- Part A: denote e = cast h_td (denote vt' fnbody)
-    have h_partA : LExpr.denote tcInterp opInterp fvarVal vt .nil e τ h₁ =
-        cast h_td (LExpr.denote tcInterp opInterp
-          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da))
-          vt' .nil fnbody fn.output h_body_wt) := by
-      rw [h_denote_e]
-      rw [← h_icb_inst, h_fn_name]
-      subst hty_op
-      have h := applyArgs_cast_eq
-        (substTyVars_mkArrow' vt τ argTys) h_sort_connect
-        h_sorts_eq h_ret_eq.symm
-        (opInterp name.name (LMonoTy.substTyVars vt (τ.mkArrow' argTys))) da
-      grind
-    -- Part B: use denote_applyTypeSubst
-    have h_applyTypeSubst_wt : LExpr.HasTypeA [] (fnbody.applyTypeSubst tySubst') (LMonoTy.subst tySubst' fn.output) :=
-      applyTypeSubst_typeCheck tySubst' h_body_wt
-    have h_td2 : TyDenote tcInterp vt (LMonoTy.subst tySubst' fn.output) = TyDenote tcInterp vt' fn.output := by
-      rw [h_τ_eq] at h_td; exact h_td.symm
-    have h_partB := denote_applyTypeSubst (tcInterp := tcInterp) (opInterp := opInterp)
-      (fvarVal := fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da))
-      (rfl : vt' = fun x => match tySubst'.find? x with
-        | some t => LMonoTy.substTyVars vt t | none => vt x)
-      h_body_wt h_applyTypeSubst_wt h_td2
-    -- h_partB : denote vt (applyTypeSubst tySubst' fnbody) ... = cast h_td2.symm (denote vt' fnbody ...)
-    -- Derive: cast h_td2 (denote vt (applyTypeSubst ...)) = denote vt' fnbody
-    have h_partB' : cast h_td2
-        (LExpr.denote tcInterp opInterp
-          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da)) vt .nil
-          (fnbody.applyTypeSubst tySubst') (LMonoTy.subst tySubst' fn.output) h_applyTypeSubst_wt) =
-        LExpr.denote tcInterp opInterp
-          (fvarVal.withArgs bindings_vt' (HList.cast h_sorts_eq da)) vt' .nil fnbody fn.output h_body_wt := by
-      rw [h_partB]; simp [cast_cast, cast_eq]
-    rw [h_partA, ← h_partB']
-    simp only [cast_cast]
-    -- Goal: cast _ (denote (withArgs ...) vt (applyTypeSubst tySubst' fnbody) (subst tySubst' fn.output)) = denote vt new_body τ h₂
-    subst h_τ_eq heq
-    simp only [cast_eq]
-    -- Part C: use substFvarsLifting_denote
-    have h_arity := FactoryG.callOfLFunc_arity hcall
-    have h_keys_len : fn.inputs.keys.length = args.length := by
-      rw [ListMap.keys_eq_map_fst]; exact (List.length_map _).trans h_arity.symm
-    have h_zip_fst : (fn.inputs.keys.zip args).map Prod.fst = fn.inputs.keys :=
-      zip_map_fst_eq _ _ h_keys_len
-    have h_zip_snd : (fn.inputs.keys.zip args).map Prod.snd = args :=
-      zip_map_snd_eq _ _ h_keys_len
-    have h_keys : (fn.inputs.keys.zip args).map Prod.fst = bindings_vt'.map Prod.fst := by
-      rw [h_zip_fst]; simp only [bindings_vt', ListMap.keys_eq_map_fst, List.map_map (l := fn.inputs)]
-      rfl
-    have h_len : (fn.inputs.keys.zip args).length = bindings_vt'.length := by
-      simp [List.length_zip, h_keys_len, bindings_vt']; grind
-    have h_tys_len : argTys.length = (fn.inputs.keys.zip args).length := by
-      rw [List.length_zip, h_keys_len, Nat.min_self]; grind
-    have h_wt : List.Rel₂ (LExpr.HasTypeA []) ((fn.inputs.keys.zip args).map Prod.snd) argTys := by
-      rw [h_zip_snd]; exact h_args
-    have h_denotes : HList.cast h_sorts_eq da = HList.cast h_sorts_eq.symm.symm
-        (denoteArgs tcInterp opInterp fvarVal vt .nil ((fn.inputs.keys.zip args).map Prod.snd) argTys h_wt) := by
-      simp [h_zip_snd]; grind
-    have h_annot_subst : fvars_annotated_by
-        ((fn.inputs.keys.zip args).map Prod.fst |>.zip argTys) (fnbody.applyTypeSubst tySubst') := by
-      rw [h_zip_fst, ListMap.keys_eq_map_fst, h_argTys_eq]
-      have h_map_eq : (fn.inputs.map Prod.fst).zip (List.map (LMonoTy.subst tySubst') (fn.inputs.map Prod.snd)) =
-          fn.inputs.map (fun (k, v) => (k, LMonoTy.subst tySubst' v)) := by
-          rw [List.map_map (l := fn.inputs)]
-          induction fn.inputs with
-          | nil => rfl
-          | cons h t ih => simp [ih]
-      rw [h_map_eq]
-      exact applyTypeSubst_fvars_annotated h_annot
-    symm
-    exact substFvarsLifting_denote tcInterp opInterp fvarVal vt
-      .nil h_applyTypeSubst_wt h₂
-      (HList.cast h_sorts_eq da)
-      h_keys h_len h_tys_len h_sorts_eq.symm h_wt h_denotes h_annot_subst
-  | eval_fn e callee e' args fn denotefn hcall heval hresult =>
-    rename_i step_md
-    -- Step 1: Decompose the call
-    obtain ⟨argTys, ty_op, md, name, h_args, hty_op, h_callee_eq, h_denote_e⟩ :=
-      callOfLFunc_denote tcInterp opInterp fvarVal vt hcall h₁
-    -- Step 2: Extract tySubst from OpsConsistent
-    obtain ⟨tySubst, htySubst, h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
-    -- Step 3: Derive τ = subst tySubst fn.output and argTys = instInputTys
-    have h_ty_op_val := h_ty_op_eq md name ty_op h_callee_eq
-    have h_subst_arrow := subst_mkArrow' tySubst fn.output (fn.inputs.map Prod.snd)
-    rw [h_subst_arrow] at h_ty_op_val
-    rw [hty_op] at h_ty_op_val
-    have h_len : argTys.length = ((fn.inputs.map Prod.snd).map (LMonoTy.subst tySubst)).length := by
-      simp only [List.length_map]
-      exact (h_args.length_eq.symm.trans (FactoryG.callOfLFunc_arity hcall)).trans (List.length_map _).symm
-    have ⟨h_τ_eq, h_argTys_eq⟩ := LMonoTy.mkArrow'_injective h_len h_ty_op_val
-    -- Step 4: Get InterpConsistentEval from FactoryG.InterpConsistent
-    obtain ⟨_, _, _, h_callee_op, h_get⟩ := FactoryG.callOfLFunc_getElem? hcall
-    rw [h_callee_eq] at h_callee_op; cases h_callee_op
-    have h_fn_mem_str : name.name ∈ F := FactoryG.getElem?_some_implies_mem h_get
-    have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
-    have h_ice := h_fn_eq ▸ hF.2 name.name h_fn_mem_str denotefn (h_fn_eq ▸ heval)
-    -- Step 5: Instantiate InterpConsistentEval
-    subst h_τ_eq h_argTys_eq
-    rw [h_callee_eq, hty_op] at hresult
-    have h_ceval := hresult.symm
-    have h_ice_inst := h_ice vt fvarVal step_md tySubst args e' h_ceval
-      (fun a ha => (OpsConsistent_callOfLFunc_args hOps hcall a ha).ctorsIn)
-      hOps₂.ctorsIn h_args h₂
-    -- Step 6-7: Connect and conclude
-    have h_fn_name : fn.name.name = name.name := FactoryG.getElem?_name h_get
-    rw [h_denote_e, h_ice_inst, h_fn_name]
-    congr 1
-    subst hty_op
-    grind
-
+      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ :=
+  Step.denote_preservedOpenAt tcInterp opInterp fvarVal vt .nil hstep h₁ h₂ hF.1
+    (FactoryG.InterpConsistent.evalIn_nil tcInterp opInterp hF) hFwt
+    hEnv hOps hOps₂ hFwf hcwf hConstrIC htfwf hEnvLC hEnvTy hAnnot
 
 /-- If `e₁` steps to `e₂` under a factory `F` and environment `env`, and both
 are well-typed at the same type `τ`, then they have the same denotation.
@@ -869,30 +999,30 @@ theorem Step.denote_preserved
     (fun x e ty hx hty => hEnv vt x e ty hx hty) hOps hOps₂ hFwf hcwf hConstrIC htfwf hEnvLC hEnvTy
     hAnnot
 
-/-- A single step preserves well-typedness, when the factory's function bodies are well-typed
-(`hFwt`) and every concrete evaluator, called at an instance of its function's type on
-`OpsConsistent` arguments well-typed at the instantiated input types, returns a result
-well-typed at the instantiated output type (`hFeval`). The expression is `OpsConsistent`
+/-- A single step preserves well-typedness in the context `Δ`, when the factory's function bodies
+are well-typed (`hFwt`) and every concrete evaluator, called at an instance of its function's type
+on `OpsConsistent` arguments well-typed in `Δ` at the instantiated input types, returns a result
+well-typed in `Δ` at the instantiated output type (`hFeval`). The expression is `OpsConsistent`
 (`hOps`), the environment's values are locally closed (`hEnvLC`) and typed by a type map
 (`hEnvTy`), and the free-variable annotations of the expression agree with that map (`hAnnot`). -/
-theorem Step.type_preservedWith
-    {F : @Factory T} {env : Env T}
+theorem Step.type_preservedOpenWith
+    {F : @Factory T} {env : Env T} {Δ : List LMonoTy}
     {e₁ e₂ : LExprM T} {τ : LMonoTy}
     (hstep : Step F env e₁ e₂)
-    (h₁ : LExpr.HasTypeA [] e₁ τ)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
     (hFwt : FactoryG.WellTyped F)
     (hFeval : ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
       ∀ (md : T.Metadata) (args : List (LExprM T)) (result : LExprM T) (tySubst : Subst),
         ceval md (some ((F[f]).instTy tySubst)) args = some result →
         (∀ a ∈ args, OpsConsistent F a) →
-        List.Rel₂ (LExpr.HasTypeA []) args
+        List.Rel₂ (LExpr.HasTypeA Δ) args
           ((F[f]).inputs.map Prod.snd |>.map (LMonoTy.subst tySubst)) →
-        LExpr.HasTypeA [] result (LMonoTy.subst tySubst (F[f]).output))
+        LExpr.HasTypeA Δ result (LMonoTy.subst tySubst (F[f]).output))
     (hOps : OpsConsistent F e₁)
     (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
     (hEnvTy : Env.Typed env)
     (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
-    : LExpr.HasTypeA [] e₂ τ := by
+    : LExpr.HasTypeA Δ e₂ τ := by
   induction hstep generalizing τ with
   | expand_fvar x e henv =>
     cases h₁ with
@@ -900,27 +1030,22 @@ theorem Step.type_preservedWith
       have ⟨ty, hty⟩ := hEnvTy.cover x e henv
       have hty_eq : τ = ty := hAnnot ty hty
       subst hty_eq
-      exact HasTypeA_replaceMetadata1 _ (hEnvTy.wt x e τ henv hty)
+      exact HasTypeA_replaceMetadata1 _
+        (HasTypeA_weaken (hEnvTy.wt x e τ henv hty) (hEnvLC x e henv))
   | beta e1 v2 eres heq =>
     subst heq
     have ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h₁
     cases h_fn with
     | abs h_body =>
-      rw [LExpr.betaReduce_eq_subst_of_lc (by simpa using HasTypeA_lcAt h_body)
-        (HasTypeA_nil_lcAt h_arg)]
-      have h_tc := substK_typeCheck (e := e1) (Δ₁ := []) (fun _ => h_arg)
-      simp only [List.length_nil, List.nil_append] at h_tc
-      rw [LExpr.HasTypeA_iff_typeCheck] at h_body ⊢
-      simp only [LExpr.subst]
-      rw [h_tc, h_body]
+      exact LExpr.HasTypeA_betaReduceK (s := fun _ => v2) (fun _ => h_arg) h_body [] rfl
   | reduce_2 e1 e2 e2' hstep ih =>
     have ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h₁
-    have h_arg' : LExpr.HasTypeA [] e2' aty :=
+    have h_arg' : LExpr.HasTypeA Δ e2' aty :=
       ih h_arg hOps.2 hAnnot.2
     exact .app h_fn h_arg'
   | reduce_1 e1 e1' e2 hstep ih =>
     have ⟨aty, h_fn, h_arg⟩ := HasTypeA.app_inv h₁
-    have h_fn' : LExpr.HasTypeA [] e1' (.arrow aty τ) :=
+    have h_fn' : LExpr.HasTypeA Δ e1' (.arrow aty τ) :=
       ih h_fn hOps.1 hAnnot.1
     exact .app h_fn' h_arg
   | ite_reduce_then ethen eelse =>
@@ -931,17 +1056,17 @@ theorem Step.type_preservedWith
     exact h_e
   | ite_reduce_cond econd econd' ethen eelse hstep ih =>
     have ⟨h_c, h_t, h_e⟩ := HasTypeA.ite_inv h₁
-    have h_c' : LExpr.HasTypeA [] econd' .bool :=
+    have h_c' : LExpr.HasTypeA Δ econd' .bool :=
       ih h_c hOps.1 hAnnot.1
     exact .ite h_c' h_t h_e
   | ite_reduce_then_branch econd ethen ethen' eelse hstep ih =>
     have ⟨h_c, h_t, h_e⟩ := HasTypeA.ite_inv h₁
-    have h_t' : LExpr.HasTypeA [] ethen' τ :=
+    have h_t' : LExpr.HasTypeA Δ ethen' τ :=
       ih h_t hOps.2.1 hAnnot.2.1
     exact .ite h_c h_t' h_e
   | ite_reduce_else_branch econd ethen eelse eelse' hstep ih =>
     have ⟨h_c, h_t, h_e⟩ := HasTypeA.ite_inv h₁
-    have h_e' : LExpr.HasTypeA [] eelse' τ :=
+    have h_e' : LExpr.HasTypeA Δ eelse' τ :=
       ih h_e hOps.2.2 hAnnot.2.2
     exact .ite h_c h_t h_e'
   | eq_reduce_true e1 e2 heql =>
@@ -953,13 +1078,13 @@ theorem Step.type_preservedWith
   | eq_reduce_lhs e1 e1' e2 hstep ih =>
     have ⟨eqty, h_τ, h_1, h_2⟩ := HasTypeA.eq_inv h₁
     subst h_τ
-    have h_1' : LExpr.HasTypeA [] e1' eqty :=
+    have h_1' : LExpr.HasTypeA Δ e1' eqty :=
       ih h_1 hOps.1 hAnnot.1
     exact .eq h_1' h_2
   | eq_reduce_rhs e1 e2 e2' hstep ih =>
     have ⟨eqty, h_τ, h_1, h_2⟩ := HasTypeA.eq_inv h₁
     subst h_τ
-    have h_2' : LExpr.HasTypeA [] e2' eqty :=
+    have h_2' : LExpr.HasTypeA Δ e2' eqty :=
       ih h_2 hOps.2 hAnnot.2
     exact .eq h_1 h_2'
   | expand_fn e callee fnbody new_body args fn tySubst hcall hbody htysubst heq =>
@@ -972,7 +1097,7 @@ theorem Step.type_preservedWith
     subst h_ts_eq
     -- Get argTys and callee info from typing
     obtain ⟨argTys, ty_op, md, name, h_callee_eq, h_args, hty_op, _⟩ :=
-      callOfLFunc_output_type hcall h₁
+      callOfLFunc_output_typeOpen hcall h₁
     have h_ty_op_val := h_ty_op_eq md name ty_op h_callee_eq
     have h_subst_arrow := subst_mkArrow' tySubst' fn.output (fn.inputs.map Prod.snd)
     rw [h_subst_arrow] at h_ty_op_val
@@ -989,8 +1114,10 @@ theorem Step.type_preservedWith
     have h_fn_eq : F[name.name] = fn := FactoryG.getElem?_some_getElem h_get
     have ⟨h_body_wt, h_body_annot⟩ := h_fn_eq ▸ hFwt name.name h_fn_mem fnbody (h_fn_eq ▸ hbody)
     -- applyTypeSubst preserves typing
-    have h_applyTypeSubst_wt : LExpr.HasTypeA [] (fnbody.applyTypeSubst tySubst') (LMonoTy.subst tySubst' fn.output) :=
-      applyTypeSubst_typeCheck tySubst' h_body_wt
+    have h_applyTypeSubst_wt0 := applyTypeSubst_typeCheck tySubst' h_body_wt
+    have h_applyTypeSubst_wt : LExpr.HasTypeA Δ (fnbody.applyTypeSubst tySubst')
+        (LMonoTy.subst tySubst' fn.output) :=
+      HasTypeA_weaken h_applyTypeSubst_wt0 (HasTypeA_nil_lcAt h_applyTypeSubst_wt0)
     -- Annotation after applyTypeSubst
     have h_annot_subst := applyTypeSubst_fvars_annotated (S := tySubst') h_body_annot
     have h_map_eq : fn.inputs.map (fun (k, v) => (k, LMonoTy.subst tySubst' v)) =
@@ -1008,7 +1135,7 @@ theorem Step.type_preservedWith
     have h_zip_snd : (fn.inputs.keys.zip args).map Prod.snd = args :=
       zip_map_snd_eq _ _ h_keys_len
     -- Rel₂ for bindings
-    have h_wt_bindings : List.Rel₂ (LExpr.HasTypeA [])
+    have h_wt_bindings : List.Rel₂ (LExpr.HasTypeA Δ)
         ((fn.inputs.keys.zip args).map Prod.snd)
         (fn.inputs.map Prod.snd |>.map (LMonoTy.subst tySubst')) := by
       rw [h_zip_snd]; exact h_args
@@ -1024,7 +1151,7 @@ theorem Step.type_preservedWith
     obtain ⟨tySubst, htySubst, h_ty_op_eq⟩ := OpsConsistent_callOfLFunc hOps hcall
     -- Get argTys and callee info from typing
     obtain ⟨argTys, ty_op, md, name, h_callee_eq, h_args, hty_op, _⟩ :=
-      callOfLFunc_output_type hcall h₁
+      callOfLFunc_output_typeOpen hcall h₁
     have h_ty_op_val := h_ty_op_eq md name ty_op h_callee_eq
     have h_subst_arrow := subst_mkArrow' tySubst fn.output (fn.inputs.map Prod.snd)
     rw [h_subst_arrow] at h_ty_op_val
@@ -1061,6 +1188,32 @@ theorem Step.type_preservedWith
       exact LExpr.HasTypeA.quant
         (substFvarsFromEnv_type_preserved h_tr hEnvLC hEnvTy h_annot_tr)
         h_body
+
+/-- A single step preserves well-typedness, when the factory's function bodies are well-typed
+(`hFwt`) and every concrete evaluator, called at an instance of its function's type on
+`OpsConsistent` arguments well-typed at the instantiated input types, returns a result
+well-typed at the instantiated output type (`hFeval`). The expression is `OpsConsistent`
+(`hOps`), the environment's values are locally closed (`hEnvLC`) and typed by a type map
+(`hEnvTy`), and the free-variable annotations of the expression agree with that map (`hAnnot`). -/
+theorem Step.type_preservedWith
+    {F : @Factory T} {env : Env T}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    (hstep : Step F env e₁ e₂)
+    (h₁ : LExpr.HasTypeA [] e₁ τ)
+    (hFwt : FactoryG.WellTyped F)
+    (hFeval : ∀ (f : String), (hf : f ∈ F) → ∀ ceval, (F[f]).concreteEval = some ceval →
+      ∀ (md : T.Metadata) (args : List (LExprM T)) (result : LExprM T) (tySubst : Subst),
+        ceval md (some ((F[f]).instTy tySubst)) args = some result →
+        (∀ a ∈ args, OpsConsistent F a) →
+        List.Rel₂ (LExpr.HasTypeA []) args
+          ((F[f]).inputs.map Prod.snd |>.map (LMonoTy.subst tySubst)) →
+        LExpr.HasTypeA [] result (LMonoTy.subst tySubst (F[f]).output))
+    (hOps : OpsConsistent F e₁)
+    (hEnvLC : ∀ (x : T.Identifier) (e : LExprM T), env x = some e → LExpr.lcAt 0 e = true)
+    (hEnvTy : Env.Typed env)
+    (hAnnot : fvars_annotated_by hEnvTy.tyMap e₁)
+    : LExpr.HasTypeA [] e₂ τ :=
+  Step.type_preservedOpenWith hstep h₁ hFwt hFeval hOps hEnvLC hEnvTy hAnnot
 
 /-- A single step preserves well-typedness.
 
@@ -1337,6 +1490,28 @@ theorem Step.fvars_annotated_preserved
     : fvars_annotated_by tyMap e₂ :=
   Step.fvars_annotated_preservedOn hstep hAnnot hEnvAnnot hFBodyAnnot.inline hFEvalAnnot.on
 
+/-- Multi-step preservation in the context `Δ`: `StepStar` preserves `HasTypeA` in `Δ`,
+`OpsConsistent` and `fvars_annotated_by` under `FactoryG.StepWFIn`: the conditions of
+`FactoryG.StepWFOn`, with concrete evaluators that preserve well-typedness in `Δ`. -/
+theorem StepStar.type_preservedOpenOn
+    {F : @Factory T} {env : Env T} {Δ : List LMonoTy}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy}
+    (hsteps : StepStar F env e₁ e₂)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (hEnvWF : Env.StepWF F env)
+    (hFWF : FactoryG.StepWFIn F hEnvWF.typed.tyMap Δ)
+    (hOps : OpsConsistent F e₁)
+    (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
+    : LExpr.HasTypeA Δ e₂ τ ∧ OpsConsistent F e₂ ∧ fvars_annotated_by hEnvWF.typed.tyMap e₂ := by
+  induction hsteps with
+  | refl => exact ⟨h₁, hOps, hAnnot⟩
+  | step x y z hstep hrest ih =>
+    exact ih (Step.type_preservedOpenWith hstep h₁ hFWF.wt
+        (fun f hf c hc md a r s he _ ha => hFWF.evalWt f hf c hc md a r s he ha)
+        hOps hEnvWF.lc hEnvWF.typed hAnnot)
+      (Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps)
+      (Step.fvars_annotated_preservedOn hstep hAnnot hEnvWF.annot hFWF.bodyAnnot hFWF.evalAnnot)
+
 /-- Multi-step version of `Step.type_preserved`, `Step.OpsConsistent_preservedOn` and
 `Step.fvars_annotated_preservedOn`: `StepStar` preserves `HasTypeA`, `OpsConsistent` and
 `fvars_annotated_by` under `FactoryG.StepWFOn`. -/
@@ -1349,14 +1524,46 @@ theorem StepStar.type_preservedOn
     (hFWF : FactoryG.StepWFOn F hEnvWF.typed.tyMap)
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
-    : LExpr.HasTypeA [] e₂ τ ∧ OpsConsistent F e₂ ∧ fvars_annotated_by hEnvWF.typed.tyMap e₂ := by
+    : LExpr.HasTypeA [] e₂ τ ∧ OpsConsistent F e₂ ∧ fvars_annotated_by hEnvWF.typed.tyMap e₂ :=
+  StepStar.type_preservedOpenOn hsteps h₁ hEnvWF hFWF.toIn_nil hOps hAnnot
+
+/-- Multi-step version of `Step.denote_preservedOpenAt`: if `e₁` reduces to `e₂` and both are
+well-typed at `τ` in the context `Δ`, they have the same denotation at `vt` under every
+bound-variable valuation `bvarVal` of `Δ`, when the environment is consistent with `fvarVal` at
+`vt`, the factory meets `FactoryG.StepWFIn` in `Δ`, its function bodies denote consistently with
+`opInterp` (`FactoryG.BodyInterpConsistent`), and its concrete evaluators denote consistently with
+`opInterp` on expressions typed in `Δ` (`FactoryG.EvalInterpConsistentIn`). -/
+theorem StepStar.denote_preservedOpenAt
+    {F : @Factory T} {env : Env T} {tf : @TypeFactory T.IDMeta}
+    {e₁ e₂ : LExprM T} {τ : LMonoTy} {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ)
+    (hsteps : StepStar F env e₁ e₂)
+    (h₁ : LExpr.HasTypeA Δ e₁ τ)
+    (h₂ : LExpr.HasTypeA Δ e₂ τ)
+    (hEnvWF : Env.StepWF F env)
+    (hFWF : FactoryG.StepWFIn F hEnvWF.typed.tyMap Δ)
+    (hFacWF : FactoryG.WF F tf)
+    (hFbody : FactoryG.BodyInterpConsistent tcInterp opInterp F)
+    (hFeval : FactoryG.EvalInterpConsistentIn tcInterp opInterp F Δ)
+    (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
+    (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
+    (hOps : OpsConsistent F e₁)
+    (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
+    : LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₁ τ h₁ =
+      LExpr.denote tcInterp opInterp fvarVal vt bvarVal e₂ τ h₂ := by
   induction hsteps with
-  | refl => exact ⟨h₁, hOps, hAnnot⟩
+  | refl => rfl
   | step x y z hstep hrest ih =>
-    exact ih (Step.type_preserved hstep h₁ hFWF.wt hFWF.evalWt hOps hEnvWF.lc hEnvWF.typed hAnnot)
-      (Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps)
+    have h_mid := Step.type_preservedOpenWith hstep h₁ hFWF.wt
+      (fun f hf c hc md a r s he _ ha => hFWF.evalWt f hf c hc md a r s he ha)
+      hOps hEnvWF.lc hEnvWF.typed hAnnot
+    have hOps_mid :=
+      Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps
+    have h_step_eq := Step.denote_preservedOpenAt tcInterp opInterp fvarVal vt bvarVal hstep h₁
+      h_mid hFbody hFeval hFWF.wt hEnv hOps hOps_mid hFacWF.factoryWF hFacWF.constrWF hConstrIC
+      hFacWF.tfWF hEnvWF.lc hEnvWF.typed hAnnot
+    exact h_step_eq.trans (ih h_mid h₂ hOps_mid
       (Step.fvars_annotated_preservedOn hstep hAnnot hEnvWF.annot
-        hFWF.bodyAnnot hFWF.evalAnnot)
+        hFWF.bodyAnnot hFWF.evalAnnot))
 
 /-- Multi-step version of `Step.denote_preservedAt`: if `e₁` reduces to `e₂` and both are
 well-typed at `τ`, they have the same denotation at `vt`, when the environment is consistent with
@@ -1376,20 +1583,10 @@ theorem StepStar.denote_preservedAt
     (hOps : OpsConsistent F e₁)
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e₁)
     : LExpr.denote tcInterp opInterp fvarVal vt .nil e₁ τ h₁ =
-      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ := by
-  induction hsteps with
-  | refl => rfl
-  | step x y z hstep hrest ih =>
-    have h_mid :=
-      Step.type_preserved hstep h₁ hFWF.wt hFWF.evalWt hOps hEnvWF.lc hEnvWF.typed hAnnot
-    have hOps_mid :=
-      Step.OpsConsistent_preservedOn hstep hOps hEnvWF.ops hFWF.bodyOps hFWF.evalOps
-    have h_step_eq := Step.denote_preservedAt tcInterp opInterp fvarVal vt hstep h₁ h_mid hF
-      hFWF.wt hEnv hOps hOps_mid hFacWF.factoryWF hFacWF.constrWF hConstrIC hFacWF.tfWF
-      hEnvWF.lc hEnvWF.typed hAnnot
-    exact h_step_eq.trans (ih h_mid h₂ hOps_mid
-      (Step.fvars_annotated_preservedOn hstep hAnnot hEnvWF.annot
-        hFWF.bodyAnnot hFWF.evalAnnot))
+      LExpr.denote tcInterp opInterp fvarVal vt .nil e₂ τ h₂ :=
+  StepStar.denote_preservedOpenAt tcInterp opInterp fvarVal vt .nil hsteps h₁ h₂ hEnvWF
+    hFWF.toIn_nil hFacWF hF.1 (FactoryG.InterpConsistent.evalIn_nil tcInterp opInterp hF) hConstrIC
+    hEnv hOps hAnnot
 
 /-- Multi-step version: `HasTypeA` is preserved by `StepStar`.
 
@@ -1462,6 +1659,46 @@ end
 section
 variable [DecidableEq T.IDMeta]
 
+/-- **Evaluator soundness in an open context.** If `e₂` is the result of `LExpr.eval` on `e`,
+`e` is well-typed at `τ` in the context `Δ`, and the environment is consistent with `fvarVal` at
+`vt`, then `e₂` is well-typed at `τ` in `Δ` and has the denotation of `e` at `vt` under every
+bound-variable valuation `bvarVal` of `Δ`, under the conditions of `eval_denote_soundAt` with two
+changes: the factory meets `FactoryG.StepWFIn` in `Δ`, and `hF` is replaced by function bodies that
+denote consistently with `opInterp` (`FactoryG.BodyInterpConsistent`) and concrete evaluators that
+do so on expressions typed in `Δ` (`FactoryG.EvalInterpConsistentIn`). -/
+theorem eval_denote_soundOpenAt
+    [DecidableEq T.Metadata] [Inhabited T.IDMeta]
+    [Std.ToFormat T.Metadata] [Std.ToFormat T.IDMeta]
+    [Traceable LExpr.EvalProvenance T.Metadata]
+    {F : @Factory T} {env : Env T} {e : LExprM T} {τ : LMonoTy} {n : Nat}
+    {tf : @TypeFactory T.IDMeta} {Δ : List LMonoTy} (bvarVal : BVarVal tcInterp vt Δ)
+    (h₁ : LExpr.HasTypeA Δ e τ)
+    (hEnvWF : Env.StepWF F env)
+    (hFWF : FactoryG.StepWFIn F hEnvWF.typed.tyMap Δ)
+    (hFacWF : FactoryG.WF F tf)
+    (hFbody : FactoryG.BodyInterpConsistent tcInterp opInterp F)
+    (hFeval : FactoryG.EvalInterpConsistentIn tcInterp opInterp F Δ)
+    (hConstrIC : ConstrInterpConsistent tcInterp opInterp F)
+    (hEnv : Env.InterpConsistentAt tcInterp opInterp fvarVal vt env)
+    (hOps : OpsConsistent F e)
+    (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e)
+    : ∃ h₂ : LExpr.HasTypeA Δ (LExpr.eval n F env e).fst τ,
+      LExpr.denote tcInterp opInterp fvarVal vt bvarVal e τ h₁ =
+        LExpr.denote tcInterp opInterp fvarVal vt bvarVal (LExpr.eval n F env e).fst τ h₂ := by
+  obtain ⟨e', hsteps, h_erase⟩ := eval_StepStar F env e _ n hFacWF.factoryWF rfl
+  have h_ty_e' := (StepStar.type_preservedOpenOn hsteps h₁ hEnvWF hFWF hOps hAnnot).1
+  have h₂ : LExpr.HasTypeA Δ (LExpr.eval n F env e).fst τ := by
+    rw [LExpr.HasTypeA_iff_typeCheck, replaceMetadata_typeCheck (fun _ => ()),
+      ← LExpr.eraseMetadata, ← h_erase, LExpr.eraseMetadata, ← replaceMetadata_typeCheck,
+      ← LExpr.HasTypeA_iff_typeCheck]
+    exact h_ty_e'
+  refine ⟨h₂, ?_⟩
+  rw [StepStar.denote_preservedOpenAt tcInterp opInterp fvarVal vt bvarVal hsteps h₁ h_ty_e'
+    hEnvWF hFWF hFacWF hFbody hFeval hConstrIC hEnv hOps hAnnot,
+    denote_replaceMetadata tcInterp opInterp fvarVal vt bvarVal (fun _ => ()) h_ty_e',
+    denote_replaceMetadata tcInterp opInterp fvarVal vt bvarVal (fun _ => ()) h₂]
+  congr 1
+
 /-- **Evaluator soundness at one type-variable valuation.** If `e₂` is the result of `LExpr.eval`
 on `e`, `e` is well-typed at `τ`, and the environment is consistent with `fvarVal` at `vt`, then
 `e₂` is well-typed at `τ` and has the denotation of `e` at `vt`, under a factory satisfying
@@ -1483,20 +1720,9 @@ theorem eval_denote_soundAt
     (hAnnot : fvars_annotated_by hEnvWF.typed.tyMap e)
     : ∃ h₂ : LExpr.HasTypeA [] (LExpr.eval n F env e).fst τ,
       LExpr.denote tcInterp opInterp fvarVal vt .nil e τ h₁ =
-        LExpr.denote tcInterp opInterp fvarVal vt .nil (LExpr.eval n F env e).fst τ h₂ := by
-  obtain ⟨e', hsteps, h_erase⟩ := eval_StepStar F env e _ n hFacWF.factoryWF rfl
-  have h_ty_e' := (StepStar.type_preservedOn hsteps h₁ hEnvWF hFWF hOps hAnnot).1
-  have h₂ : LExpr.HasTypeA [] (LExpr.eval n F env e).fst τ := by
-    rw [LExpr.HasTypeA_iff_typeCheck, replaceMetadata_typeCheck (fun _ => ()),
-      ← LExpr.eraseMetadata, ← h_erase, LExpr.eraseMetadata, ← replaceMetadata_typeCheck,
-      ← LExpr.HasTypeA_iff_typeCheck]
-    exact h_ty_e'
-  refine ⟨h₂, ?_⟩
-  rw [StepStar.denote_preservedAt tcInterp opInterp fvarVal vt hsteps h₁ h_ty_e' hEnvWF hFWF hFacWF
-    hF hConstrIC hEnv hOps hAnnot,
-    denote_replaceMetadata tcInterp opInterp fvarVal vt .nil (fun _ => ()) h_ty_e',
-    denote_replaceMetadata tcInterp opInterp fvarVal vt .nil (fun _ => ()) h₂]
-  congr 1
+        LExpr.denote tcInterp opInterp fvarVal vt .nil (LExpr.eval n F env e).fst τ h₂ :=
+  eval_denote_soundOpenAt tcInterp opInterp fvarVal vt .nil h₁ hEnvWF hFWF.toIn_nil hFacWF hF.1
+    (FactoryG.InterpConsistent.evalIn_nil tcInterp opInterp hF) hConstrIC hEnv hOps hAnnot
 
 /-- Soundness of the evaluator w.r.t. denotational semantics: if `e₂ = eval n σ e`
 and both `e` and `e₂` are well-typed at `τ`, then `denote e = denote e₂`.

@@ -862,6 +862,7 @@ noPolymorphicProcedures required: holds
 typeAnnotated required: no check
 exitsCovered required: holds
 noCFGCycles required: holds
+noAssertOnlyCheckAssume required: holds
 noCFGBodies established: holds
 staticSingleAssignment established: holds
 hasObligationForm established: holds
@@ -896,6 +897,7 @@ noPolymorphicProcedures required: holds
 typeAnnotated required: no check
 exitsCovered required: holds
 noCFGCycles required: holds
+noAssertOnlyCheckAssume required: holds
 noCFGBodies established: holds
 staticSingleAssignment established: holds
 hasObligationForm established: holds
@@ -930,6 +932,7 @@ noPolymorphicProcedures required: holds
 typeAnnotated required: no check
 exitsCovered required: holds
 noCFGCycles required: holds
+noAssertOnlyCheckAssume required: holds
 noCFGBodies established: holds
 staticSingleAssignment established: holds
 hasObligationForm established: holds
@@ -1012,6 +1015,7 @@ procedure Q(x : int, out s : int) {
 
 /--
 info: typeCheck: all claims hold
+desugarAsserts: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -1036,6 +1040,7 @@ stringsToSmt: all claims hold
 
 /--
 info: typeCheck: all claims hold
+desugarAsserts: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold
@@ -1060,6 +1065,7 @@ stringsToSmt: all claims hold
 
 /--
 info: typeCheck: all claims hold
+desugarAsserts: all claims hold
 eraseAscriptions: all claims hold
 cfgLoopElim: all claims hold
 callElim: all claims hold

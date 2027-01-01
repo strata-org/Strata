@@ -164,6 +164,7 @@ procedure go(c: C5)
 //              ^^^^^^^^^^^ error: Resolution failed: 'C5$missing' is not defined
   check x == 4
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'C#$missing' is not defined]
 #end
 
 /-! ## 6. Dispatcher fallthrough: a B6-typed variable holding an ACTUAL B6 (not
@@ -244,6 +245,8 @@ procedure go()
   check x == 50
 //^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L23 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion could not be proved
 #end
 
 /-! ## 7. Three-level dispatch: a GP7-typed variable holding a C7 (two hops down)
@@ -370,6 +373,7 @@ composite C9 extends B9 {
   };
 }
 procedure go() opaque { check 1 == 1 };
+// current cortex-verify: missing L11 error: override postcondition no weaker than 'r >= 0' from 'B9.m' does not hold
 #end
 
 /-! ## 10. An override that does not fit what it overrides is a type error: `C10` is a `P10<int>`,
@@ -402,4 +406,5 @@ composite C10 extends P10<int> {
   { r := a };
 }
 procedure go() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel resolution failed: [override 'C10.m' is incompatible with the method it overrides on 'P10': where a call of 'P10.m' runs it, expected 'bool', got 'int'. An override must accept the arguments of the method it overrides and return values of its output types.]
 #end

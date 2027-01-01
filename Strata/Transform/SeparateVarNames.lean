@@ -41,6 +41,7 @@ def separateVarNamesPipelinePhase : PipelinePhase :=
   -- prefixes still cover the program's names.
   modelPreservingPipelinePhase "separateVarNames" (maintainsIdentPrefixes := true)
     (establishes := factSet![.varsNotFunctions])
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase renames variables only.
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
       .noLoopMeasures, .uniqueInits, .loopBodyNoInits, .staticSingleAssignment, .noBetaRedexes,
       .noLambdas, .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm, .noProcedureContracts,
@@ -52,7 +53,7 @@ def separateVarNamesPipelinePhase : PipelinePhase :=
       -- renames variables only, a function's formals together with their uses in its body, and
       -- keeps every type, operator and trigger.
       .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-      .triggerOpsInTriggers])
+      .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     fun prog => do
       let factory ← Core.Transform.getFactory
       return match prog.renameShadowingBinders (fun n => decide (n ∈ factory))

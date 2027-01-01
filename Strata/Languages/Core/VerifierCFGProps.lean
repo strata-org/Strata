@@ -18,6 +18,7 @@ import all Strata.Transform.CFGLoopElimReplay
 import all Strata.Transform.CFGLoopElim
 import all Strata.Transform.CallElimPhase
 import all Strata.Transform.CoreTypeCheck
+import all Strata.Transform.DesugarAsserts
 import all Strata.Transform.FilterProcedures
 import all Strata.Transform.GenOpaqueTypeParams
 import all Strata.Transform.InsertLoopInvariantAsserts
@@ -520,7 +521,7 @@ private theorem beforeSymExec_facts [LiftWorkBudget] (options : VerifyOptions) (
       or_false] at hq
   all_goals
     rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl | rfl | rfl | rfl
+      rfl | rfl | rfl | rfl | rfl
     all_goals exact ⟨rfl, by first | decide | rfl⟩
 
 /-- **Under `--vcgen symexec` the carriers split at symbolic execution.** The records of a run

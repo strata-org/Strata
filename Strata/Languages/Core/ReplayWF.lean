@@ -375,7 +375,8 @@ private theorem replayStepCmd_closed (π : String → Option Procedure) :
         exact .throw _
       | succ d =>
         unfold replayStepCmd Calls.stepCmd Calls.stepCmdWith
-        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody, Calls.evalListE_unmetered]
+        simp only [Calls.CmdExt.view, Calls.dispatchCall, Calls.callBody, core_protocol,
+          Calls.evalListE_unmetered]
         (try dsimp +zetaDelta only)
         repeat' first
           | split

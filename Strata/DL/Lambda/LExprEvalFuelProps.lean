@@ -36,10 +36,12 @@ Key theorems:
   from the input (through the store, when the store is idempotent).
 - `eval_env_congr`: on a well-formed factory, two stores that agree on the free variables of
   `e`, the second holding only closed expressions, give the same `eval` result.
-- `eval_value_true_mono`, `eval_value_true_mono_le`, `eval_value_true_add_fuel`,
+- `eval_full_mono`: a fuel-stable result (`.value true` or `.stuck`) persists under more fuel;
+  `eval_value_true_mono`, `eval_value_true_mono_le`, `eval_value_true_add_fuel`,
   `eval_value_true_deterministic`, `eval_least_fuel_value_true`: a fully reduced result
   (`.value true`) persists under more fuel, and is unique.
-- `eval_frame`: a fully reduced result persists when the store is extended (`EnvExtends`).
+- `eval_full_frame`, `eval_frame`: a fuel-stable, resp. fully reduced, result persists when
+  the store is extended (`EnvExtends`).
 - `evalFully_some_exists`, `evalFully_of_value_true`, `evalFully_env_congr`: `evalFully`
   returns exactly the fully reduced results of `eval`, and it respects store agreement.
 - `isValue_const_true`: literals are values.
@@ -487,6 +489,18 @@ variable {Tbase : LExprParams}
 
 /-! ## Part I: Properties of `eval` -/
 
+/-- `r.combineValueFlag b` is `.value b'` iff `r` is `.value b0` with `b' = (b0 && b)`. -/
+private theorem LExpr.EvalResult.combineValueFlag_eq_value {r : LExpr.EvalResult} {b b' : Bool} :
+    r.combineValueFlag b = .value b' ↔ ∃ b0, r = .value b0 ∧ b' = (b0 && b) := by
+  cases r <;> cases b <;> simp [LExpr.EvalResult.combineValueFlag, eq_comm]
+
+/-- A `.stuck` result with its stability dropped or kept is never a `.value _`. -/
+private theorem LExpr.EvalResult.stuck_combineValueFlag_eq_value (b b' : Bool) :
+    (LExpr.EvalResult.stuck.combineValueFlag b = .value b') = False := by
+  cases b <;> simp [LExpr.EvalResult.combineValueFlag]
+
+attribute [local simp] LExpr.EvalResult.stuck_combineValueFlag_eq_value
+
 /-! ### `eval_value_isValue`
 
 If `eval n F env e = (_, .value _)`, the `.fst` component satisfies
@@ -525,10 +539,7 @@ private theorem evalApp_value_isValue
               LExpr.replaceMetadata1
                 (LExpr.mergeMetadataForSubst mAbs (LExpr.eval n' F env e2).fst.metadata metaReplacementVar)
                 (LExpr.eval n' F env e2).fst) body1')).snd = .value b0 := by
-          rcases h_split : (LExpr.eval n' F env _).snd with _ | b0 | _
-          · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-          · exact ⟨b0, rfl⟩
-          · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+          exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
         obtain ⟨b0, hb0⟩ := h_and
         exact ih_eval _ b0 hb0
     · -- not abs
@@ -541,10 +552,7 @@ private theorem evalApp_value_isValue
         have h_and : ∃ b0, (LExpr.eval n' F env
             (LExpr.app e.metadata (LExpr.eval n' F env e1).fst (LExpr.eval n' F env e2).fst)).snd
               = .value b0 := by
-          rcases h_split : (LExpr.eval n' F env _).snd with _ | b0 | _
-          · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-          · exact ⟨b0, rfl⟩
-          · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+          exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
         obtain ⟨b0, hb0⟩ := h_and
         exact ih_eval _ b0 hb0
   exact key _ rfl h
@@ -588,20 +596,14 @@ private theorem evalIte_value_isValue
       subst hp
       simp only at hv
       have h_and : ∃ b0, (LExpr.eval n' F env t).snd = .value b0 := by
-        rcases h_split : (LExpr.eval n' F env t).snd with _ | b0 | _
-        · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-        · exact ⟨b0, rfl⟩
-        · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+        exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
       obtain ⟨b0, hb0⟩ := h_and
       exact ih_eval _ b0 hb0
     · -- c' = .false
       subst hp
       simp only at hv
       have h_and : ∃ b0, (LExpr.eval n' F env f).snd = .value b0 := by
-        rcases h_split : (LExpr.eval n' F env f).snd with _ | b0 | _
-        · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-        · exact ⟨b0, rfl⟩
-        · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+        exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
       obtain ⟨b0, hb0⟩ := h_and
       exact ih_eval _ b0 hb0
     · -- c' = other → (.ite ..., .nonvalue)
@@ -678,10 +680,8 @@ private theorem evalShortCircuit_value_isValue
   · rename_i e' _
     rename_i heq
     simp only [heq] at h
-    rcases h_split : (LExpr.eval n' F env e').snd with _ | b0 | _
-    · rw [h_split] at h; simp [LExpr.EvalResult.combineValueFlag] at h
-    · exact ih_eval _ b0 h_split
-    · rw [h_split] at h; simp [LExpr.EvalResult.combineValueFlag] at h
+    obtain ⟨b0, hb0, -⟩ := LExpr.EvalResult.combineValueFlag_eq_value.1 h
+    exact ih_eval _ b0 hb0
   · rename_i heq
     simp only [heq] at h
     exact absurd h LExpr.EvalResult.noConfusion
@@ -709,7 +709,7 @@ theorem eval_value_isValue
         p.snd = .value b → LExpr.isValue F p.fst = true := by
       intro p hp hv
       simp only [LExpr.eval, LExpr.List_map_fst_map_eval,
-        LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair] at hp
+        LExpr.List_all_snd_isFull_map_eval, LExpr.combineEvalResValueFlag_eq_pair] at hp
       split at hp
       · -- isValue F e = true
         rename_i h_can
@@ -738,10 +738,7 @@ theorem eval_value_isValue
                 ((lfunc.body.get _).applyTypeSubst tySubst)
                 (lfunc.inputs.keys.zip (List.map (fun a => (LExpr.eval n' F env a).fst) args)) = target at hv ⊢
               have h_and : ∃ b0, (LExpr.eval n' F env target).snd = .value b0 := by
-                rcases h_split : (LExpr.eval n' F env target).snd with _ | b0 | _
-                · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-                · exact ⟨b0, rfl⟩
-                · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+                exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
               obtain ⟨b0, hb0⟩ := h_and
               exact ih _ hb0
             · -- instantiateBody? = none → (e, .nonvalue).fst
@@ -765,17 +762,14 @@ theorem eval_value_isValue
                   split at hv
                   · rename_i h_can_new
                     simpa using h_can_new
-                  · simp [LExpr.EvalResult.combineValueFlag] at hv
+                  · simp at hv
                 · -- concreteEval = some ceval: match ceval ...
                   rename_i ceval h_ceval
                   split at hv
                   · -- ceval returns some e' → (eval n' F env e').fst
                     rename_i e' h_ceval_res
                     have h_and : ∃ b0, (LExpr.eval n' F env e').snd = .value b0 := by
-                      rcases h_split : (LExpr.eval n' F env e').snd with _ | b0 | _
-                      · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
-                      · exact ⟨b0, rfl⟩
-                      · rw [h_split] at hv; simp [LExpr.EvalResult.combineValueFlag] at hv
+                      exact (LExpr.EvalResult.combineValueFlag_eq_value.1 hv).imp fun _ h => h.1
                     obtain ⟨b0, hb0⟩ := h_and
                     exact ih _ hb0
                   · -- ceval returns none → (new_e, .nonvalue)
@@ -783,7 +777,7 @@ theorem eval_value_isValue
                     exact absurd hv LExpr.EvalResult.noConfusion
               · -- inner if false: (new_e, .nonvalue)
                 rename_i h_not_eval_cond
-                exact absurd hv LExpr.EvalResult.noConfusion
+                simp at hv
             )
         · -- callOfLFunc = none → evalCore
           subst hp
@@ -983,7 +977,7 @@ public theorem eval_getVars_origin
   | succ n' ih =>
     intro y hy
     simp only [LExpr.eval, LExpr.List_map_fst_map_eval,
-      LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair] at hy
+      LExpr.List_all_snd_isFull_map_eval, LExpr.combineEvalResValueFlag_eq_pair] at hy
     revert hy
     split
     · -- value: (e, .value), which has no free variables
@@ -1273,7 +1267,7 @@ theorem eval_env_congr
   | succ n' ih =>
     intro e hag
     simp only [LExpr.eval, LExpr.List_map_fst_map_eval,
-      LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
+      LExpr.List_all_snd_isFull_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
     split
     · rfl
     · split
@@ -1294,8 +1288,8 @@ theorem eval_env_congr
         simp only [hmap]
         -- The argsAllFull expression depends on `env`, so it's not automatically
         -- unified.  We need to establish it separately.
-        have h_argsFull : (args.all fun a => (LExpr.eval n' F env₁ a).snd.isValueTrue) =
-                          (args.all fun a => (LExpr.eval n' F env₂ a).snd.isValueTrue) := by
+        have h_argsFull : (args.all fun a => (LExpr.eval n' F env₁ a).snd.isFull) =
+                          (args.all fun a => (LExpr.eval n' F env₂ a).snd.isFull) := by
           have h_all_mem : ∀ a ∈ args, LExpr.eval n' F env₁ a = LExpr.eval n' F env₂ a := by
             intro a ha
             apply ih a
@@ -1303,8 +1297,8 @@ theorem eval_env_congr
             exact hag x (callOfLFunc_getVars_args F e op_expr args lfunc h_call a ha x hx)
           have h_aux : ∀ (l : List (LExprM Tbase)),
               (∀ a ∈ l, LExpr.eval n' F env₁ a = LExpr.eval n' F env₂ a) →
-              (l.all fun a => (LExpr.eval n' F env₁ a).snd.isValueTrue) =
-              (l.all fun a => (LExpr.eval n' F env₂ a).snd.isValueTrue) := by
+              (l.all fun a => (LExpr.eval n' F env₁ a).snd.isFull) =
+              (l.all fun a => (LExpr.eval n' F env₂ a).snd.isFull) := by
             intro l hl
             induction l with
             | nil => rfl
@@ -1431,7 +1425,195 @@ theorem eval_env_congr
 
 end eval_env_congr
 
-/-! ## Part II: Properties of `LExpr.evalFullyAux` and `LExpr.evalFully`
+/-! ## Part II: Fuel monotonicity for fuel-stable results (`eval_full_mono`)
+
+A fuel-stable result (`.value true` or `.stuck`, `EvalResult.isFull`) of `eval` does not
+change when the fuel grows (`eval_full_mono`), nor when the store is extended
+(`eval_full_frame`, Part IV). Both rest on one transfer lemma, `eval_succ_full_transfer`:
+when `eval` at a fuel and store `(n₂, env₂)` reproduces every fuel-stable result of `eval`
+at `(n₁, env₁)`, the same holds one fuel level up. A fuel-stable result of a sub-evaluator
+forces every recursive `eval` call its result reads to be fuel-stable, because each such
+result is combined into the flag by `EvalResult.combineValueFlag`.
+`eval_value_true_mono` is the `.value true` instance.
+-/
+
+section eval_value_true_mono
+
+/-- The `isValueTrue` test holds exactly on a value all of whose evaluation steps fully reduced. -/
+theorem isValueTrue_eq_true_iff (res : LExpr.EvalResult) :
+    res.isValueTrue = true ↔ res = LExpr.EvalResult.value true := by
+  rcases res with _ | (_ | _) | _ | _ <;> simp [LExpr.EvalResult.isValueTrue]
+
+/-- Combining a result with a flag gives a fully reduced value exactly when the result is one and
+    the flag holds. -/
+theorem andValue_eq_valueTrue_iff (res : LExpr.EvalResult) (b : Bool) :
+    res.combineValueFlag b = LExpr.EvalResult.value true ↔
+      res = LExpr.EvalResult.value true ∧ b = true := by
+  rcases res with _ | (_ | _) | _ | _ <;> cases b <;> simp [LExpr.EvalResult.combineValueFlag]
+
+/-- `.value b` is fuel-stable exactly when `b` holds. -/
+private theorem isFull_value (b : Bool) : (LExpr.EvalResult.value b).isFull = b := by
+  cases b <;> rfl
+
+/-- `r.combineValueFlag b` is fuel-stable iff `r` is and `b` holds. -/
+private theorem isFull_combineValueFlag (r : LExpr.EvalResult) (b : Bool) :
+    (r.combineValueFlag b).isFull = (r.isFull && b) := by
+  rcases r with _ | (_ | _) | _ | _ <;> cases b <;> rfl
+
+/-- `.stuck` is fuel-stable; `.nonvalue` and `.outOfFuel` are not. -/
+private theorem isFull_ctors : LExpr.EvalResult.stuck.isFull = true ∧
+    LExpr.EvalResult.nonvalue.isFull = false ∧ LExpr.EvalResult.outOfFuel.isFull = false :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- Combining with `true` keeps a result. -/
+private theorem combineValueFlag_true (r : LExpr.EvalResult) : r.combineValueFlag true = r := by
+  rcases r with _ | (_ | _) | _ | _ <;> rfl
+
+attribute [local simp] isFull_value isFull_combineValueFlag isFull_ctors
+
+/-- `evalIte` at `(n₂, env₂)` reproduces a fuel-stable result of `evalIte` at `(n₁, env₁)`,
+    when `eval` reproduces every fuel-stable result. -/
+private theorem evalIte_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat} {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    {m : Tbase.Metadata} {c t f : LExprM Tbase}
+    (h : (LExpr.evalIte n₁ F env₁ m c t f).snd.isFull = true) :
+    LExpr.evalIte n₂ F env₂ m c t f = LExpr.evalIte n₁ F env₁ m c t f := by
+  simp only [LExpr.evalIte] at h ⊢
+  split at h <;> simp_all
+
+/-- `evalEq` at `(n₂, env₂)` reproduces a fuel-stable result of `evalEq` at `(n₁, env₁)`,
+    when `eval` reproduces every fuel-stable result. -/
+private theorem evalEq_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat} {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    {m : Tbase.Metadata} {e1 e2 : LExprM Tbase}
+    (h : (LExpr.evalEq n₁ F env₁ m e1 e2).snd.isFull = true) :
+    LExpr.evalEq n₂ F env₂ m e1 e2 = LExpr.evalEq n₁ F env₁ m e1 e2 := by
+  simp only [LExpr.evalEq] at h ⊢
+  split at h <;> simp_all
+
+/-- `evalApp` at `(n₂, env₂)` reproduces a fuel-stable result of `evalApp` at `(n₁, env₁)`,
+    when `eval` reproduces every fuel-stable result. -/
+private theorem evalApp_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat} {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    {e e1 e2 : LExprM Tbase}
+    (h : (LExpr.evalApp n₁ F env₁ e e1 e2).snd.isFull = true) :
+    LExpr.evalApp n₂ F env₂ e e1 e2 = LExpr.evalApp n₁ F env₁ e e1 e2 := by
+  simp only [LExpr.evalApp] at h ⊢
+  split at h <;> split at h <;> simp_all
+
+/-- `evalShortCircuit` at `(n₂, env₂)` reproduces a fuel-stable result of `evalShortCircuit`
+    at `(n₁, env₁)`, when `eval` reproduces every fuel-stable result. -/
+private theorem evalShortCircuit_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat}
+    {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    {e op_expr a : LExprM Tbase} {rest : List (LExprM Tbase)} {ceval : ConcreteEval Tbase}
+    (h : (LExpr.evalShortCircuit n₁ F env₁ e op_expr a rest ceval).snd.isFull = true) :
+    LExpr.evalShortCircuit n₂ F env₂ e op_expr a rest ceval =
+      LExpr.evalShortCircuit n₁ F env₁ e op_expr a rest ceval := by
+  simp only [LExpr.evalShortCircuit, LExpr.combineEvalResValueFlag_eq_pair] at h ⊢
+  split at h <;> simp_all
+
+/-- `evalCore` at `(n₂, env₂)` reproduces a fuel-stable result of `evalCore` at `(n₁, env₁)`,
+    when `eval` reproduces every fuel-stable result, `env₂` keeps every binding of `env₁`, and
+    substituting `env₂` in place of `env₁` keeps every substitution result that is a value. -/
+private theorem evalCore_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat}
+    {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    (hread : ∀ x v, env₁ x = some v → env₂ x = some v)
+    (habs : ∀ e, LExpr.isValue F (LExpr.substFvarsFromEnv env₁ e) = true →
+      LExpr.substFvarsFromEnv env₂ e = LExpr.substFvarsFromEnv env₁ e)
+    {e : LExprM Tbase} (h : (LExpr.evalCore n₁ F env₁ e).snd.isFull = true) :
+    LExpr.evalCore n₂ F env₂ e = LExpr.evalCore n₁ F env₁ e := by
+  cases e with
+  | const | op | bvar => simp only [LExpr.evalCore]
+  | read m x ty =>
+    simp only [LExpr.evalCore, LocEnv.read] at h ⊢
+    split at h <;> simp_all
+  | abs m nm ty body =>
+    simp only [LExpr.evalCore] at h ⊢
+    split at h <;> simp_all
+  | quant => simp [LExpr.evalCore] at h
+  | app => simp only [LExpr.evalCore] at h ⊢; exact evalApp_full_transfer ih h
+  | eq => simp only [LExpr.evalCore] at h ⊢; exact evalEq_full_transfer ih h
+  | ite => simp only [LExpr.evalCore] at h ⊢; exact evalIte_full_transfer ih h
+
+/-- `eval` at `(n₂ + 1, env₂)` reproduces a fuel-stable result of `eval` at `(n₁ + 1, env₁)`,
+    when `eval` at `(n₂, env₂)` reproduces every fuel-stable result at `(n₁, env₁)`, `env₂`
+    keeps every binding of `env₁`, and substituting `env₂` in place of `env₁` keeps every
+    substitution result that is a value. -/
+private theorem eval_succ_full_transfer {F : @Factory Tbase} {n₁ n₂ : Nat}
+    {env₁ env₂ : Env Tbase}
+    (ih : ∀ e', (LExpr.eval n₁ F env₁ e').snd.isFull = true →
+      LExpr.eval n₂ F env₂ e' = LExpr.eval n₁ F env₁ e')
+    (hread : ∀ x v, env₁ x = some v → env₂ x = some v)
+    (habs : ∀ e, LExpr.isValue F (LExpr.substFvarsFromEnv env₁ e) = true →
+      LExpr.substFvarsFromEnv env₂ e = LExpr.substFvarsFromEnv env₁ e)
+    {e : LExprM Tbase} (h : (LExpr.eval (n₁ + 1) F env₁ e).snd.isFull = true) :
+    LExpr.eval (n₂ + 1) F env₂ e = LExpr.eval (n₁ + 1) F env₁ e := by
+  simp only [LExpr.eval] at h ⊢
+  split at h
+  · simp_all
+  rename_i hv
+  simp only [hv, Bool.false_eq_true, ↓reduceIte] at h ⊢
+  cases hc : F.callOfLFunc e with
+  | none =>
+    simp only [hc] at h ⊢
+    exact evalCore_full_transfer ih hread habs h
+  | some p =>
+    obtain ⟨op, args, lf⟩ := p
+    simp only [hc] at h ⊢
+    cases hs : LExpr.shortCircuitCall? lf args with
+    | some q =>
+      obtain ⟨a, rest, ceval⟩ := q
+      simp only [hs] at h ⊢
+      exact evalShortCircuit_full_transfer ih h
+    | none =>
+      simp only [hs] at h ⊢
+      obtain ⟨x1, hx1⟩ : ∃ x, Strata.DL.Util.FuncAttr.findInlineIfConstr lf.attr = x := ⟨_, rfl⟩
+      obtain ⟨x2, hx2⟩ : ∃ x, Strata.DL.Util.FuncAttr.findEvalIfConstr lf.attr = x := ⟨_, rfl⟩
+      obtain ⟨x3, hx3⟩ : ∃ x, Strata.DL.Util.FuncAttr.findEvalIfValue lf.attr = x := ⟨_, rfl⟩
+      rcases x1 with _ | i1 <;> rcases x2 with _ | i2 <;> rcases x3 with _ | i3 <;>
+        simp only [hx1, hx2, hx3] at h ⊢ <;>
+        (have hA : (args.all fun a => (LExpr.eval n₁ F env₁ a).snd.isFull) = true := by
+          (repeat' split at h) <;> simp_all
+         have hmap : args.map (fun a => LExpr.eval n₂ F env₂ a) =
+             args.map (fun a => LExpr.eval n₁ F env₁ a) :=
+           List.map_congr_left fun a ha => ih a (List.all_eq_true.1 hA a ha)
+         simp only [hmap]
+         clear hread habs
+         (repeat' split) <;> first
+           | rfl
+           | simp_all only [↓reduceIte, ↓reduceDIte, Bool.and_eq_true,
+               LExpr.combineEvalResValueFlag_eq_pair, isFull_combineValueFlag, isFull_ctors,
+               combineValueFlag_true, Option.some.injEq, reduceCtorEq])
+
+/-- **Fuel monotonicity for fuel-stable results.** If `eval n F env e` is fuel-stable
+    (`.value true` or `.stuck`), then `eval (n + 1) F env e` is the same result. -/
+theorem eval_full_mono (F : @Factory Tbase) (env : Env Tbase) (n : Nat) (e : LExprM Tbase)
+    (h : (LExpr.eval n F env e).snd.isFull = true) :
+    LExpr.eval (n + 1) F env e = LExpr.eval n F env e := by
+  induction n generalizing e with
+  | zero =>
+    simp only [LExpr.eval] at h ⊢
+    split at h <;> simp_all
+  | succ n ih => exact eval_succ_full_transfer ih (fun _ _ h => h) (fun _ _ => rfl) h
+
+/-- **Fuel monotonicity for `.value true`.** If `eval m F env e = (v, .value true)`,
+    then `eval (m+1) F env e = (v, .value true)`. -/
+theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
+    (m : Nat) (e : LExprM Tbase) (v : LExprM Tbase)
+    (h : LExpr.eval m F env e = (v, .value true)) :
+    LExpr.eval (m+1) F env e = (v, .value true) := by
+  rw [eval_full_mono F env m e (by rw [h]; rfl), h]
+
+end eval_value_true_mono
+
+/-! ## Part III: Properties of `LExpr.evalFullyAux` and `LExpr.evalFully`
 
 `evalFully` is defined via `evalFullyAux`, which incrementally increases the
 fuel handed to `eval` (starting from `0`), always re-evaluating the *original*
@@ -1473,6 +1655,7 @@ theorem evalFullyAux_some_exists
       · have : k = fuel := by omega
         subst this; rw [hev]; exact fun hc => by cases hc
       · exact hn3 k hk hk2
+  | stuck => simp at hbody
   | nonvalue =>
     simp only at hbody
     obtain ⟨n, hn1, hn2, hn3⟩ := ih (fuel + 1) r hbody
@@ -1522,6 +1705,15 @@ theorem evalFullyAux_of_eval
       | false =>
         simp only
         exact ih (fuel + 1) (fun k hk1 hk2 => hlt k (by omega) hk2) (by omega)
+    | stuck =>
+      have hst : (LExpr.eval (fuel + (n - fuel)) F env e) = LExpr.eval fuel F env e := by
+        clear ih hd hlt hne hres hn
+        induction n - fuel with
+        | zero => rfl
+        | succ k ihk =>
+          rw [← Nat.add_assoc, eval_full_mono F env _ e (by rw [ihk, hev]; rfl), ihk]
+      rw [show fuel + (n - fuel) = n by omega, hn, hev] at hst
+      cases hst
     | nonvalue =>
       simp only
       exact ih (fuel + 1) (fun k hk1 hk2 => hlt k (by omega) hk2) (by omega)
@@ -1585,477 +1777,6 @@ theorem evalFully_env_congr
     (fun k => eval_env_congr hIdent k F env₁ env₂ hWF henv₂ e hagree)
 
 end evalFully
-
-/-! ## Part III: Fuel monotonicity for `.value true` (`eval_value_true_mono`)
-
-If `eval m F env e` produces `(v, .value true)`, then adding fuel does not
-disturb the result: `eval (m+1) F env e = (v, .value true)`.
-The key insight is that `.value true` propagates through
-`EvalResult.combineValueFlag` only when both operands are `.value true`, so a
-top-level `.value true` at fuel `n'+1` forces every recursive `eval n' F env _`
-call to itself return `.value true`.
--/
-
-section eval_value_true_mono
-
-/-- Small helper: `res.isValueTrue = true` iff `res = .value true`.  Used in
-    the mono proofs to convert `.snd.isValueTrue = true` into a `.snd = .value
-    true` equation that `ih_eval` accepts as a premise. -/
-theorem isValueTrue_eq_true_iff (res : LExpr.EvalResult) :
-    res.isValueTrue = true ↔ res = LExpr.EvalResult.value true := by
-  cases res with
-  | value b => cases b <;> simp [LExpr.EvalResult.isValueTrue]
-  | outOfFuel => simp [LExpr.EvalResult.isValueTrue]
-  | nonvalue => simp [LExpr.EvalResult.isValueTrue]
-
-/-- Small helper: `.snd.combineValueFlag b = .value true` iff `.snd = .value true`
-    AND `b = true`.  Bundles the two-way conclusions of the andValue analysis. -/
-theorem andValue_eq_valueTrue_iff (res : LExpr.EvalResult) (b : Bool) :
-    res.combineValueFlag b = LExpr.EvalResult.value true ↔
-      res = LExpr.EvalResult.value true ∧ b = true := by
-  cases res with
-  | value c => cases c <;> cases b <;> simp [LExpr.EvalResult.combineValueFlag]
-  | outOfFuel => simp [LExpr.EvalResult.combineValueFlag]
-  | nonvalue => simp [LExpr.EvalResult.combineValueFlag]
-
-/-- Helper: if `evalIte` returns `(v, .value true)`, adding fuel preserves the
-    result. -/
-private theorem evalIte_value_true_mono
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (c t f v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval (n'+1) F env e' = (v', .value true))
-    (h : LExpr.evalIte n' F env m c t f = (v, .value true)) :
-    LExpr.evalIte (n'+1) F env m c t f = (v, .value true) := by
-  simp only [LExpr.evalIte] at h ⊢
-  -- One common closer for the `.true` and `.false` branches: identify the
-  -- taken branch as `br`, deduce (eval n' c).snd = .value true and
-  -- (eval n' br).snd = .value true via andValue-analysis, then lift both
-  -- with `ih_eval`.
-  have closer : ∀ (br : LExprM Tbase) (mc : Tbase.Metadata)
-      (bcond : Bool)
-      (_h_c_eq : (LExpr.eval n' F env c).fst = LExpr.const mc (LConst.boolConst bcond))
-      (h : ((LExpr.eval n' F env br).fst,
-             (LExpr.eval n' F env br).snd.combineValueFlag
-               (LExpr.eval n' F env c).snd.isValueTrue) = (v, .value true)),
-      LExpr.eval (n'+1) F env c = (LExpr.const mc (LConst.boolConst bcond), .value true) ∧
-      LExpr.eval (n'+1) F env br = (v, .value true) := by
-    intro br mc bcond h_c_eq h
-    have h_fst : (LExpr.eval n' F env br).fst = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd_and : (LExpr.eval n' F env br).snd.combineValueFlag
-        (LExpr.eval n' F env c).snd.isValueTrue = .value true := by
-      have := congrArg Prod.snd h; simp only at this; exact this
-    have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd_and
-    have h_c_snd : LExpr.eval n' F env c =
-        ((LExpr.eval n' F env c).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_and.2]
-    have h_br_snd : LExpr.eval n' F env br =
-        ((LExpr.eval n' F env br).fst, .value true) := by rw [← h_and.1]
-    refine ⟨?_, ?_⟩
-    · have h_c_lift := ih_eval c _ h_c_snd; rw [h_c_eq] at h_c_lift; exact h_c_lift
-    · have h_br_lift := ih_eval _ _ h_br_snd; rw [h_fst] at h_br_lift; exact h_br_lift
-  split at h
-  · rename_i mc h_c_eq
-    obtain ⟨h_c_lift, h_t_lift⟩ := closer t mc true h_c_eq h
-    rw [h_c_lift, h_t_lift]
-    simp [LExpr.EvalResult.combineValueFlag, LExpr.EvalResult.isValueTrue]
-  · rename_i mc h_c_eq
-    obtain ⟨h_c_lift, h_f_lift⟩ := closer f mc false h_c_eq h
-    rw [h_c_lift, h_f_lift]
-    simp [LExpr.EvalResult.combineValueFlag, LExpr.EvalResult.isValueTrue]
-  · exfalso; have := congrArg Prod.snd h; simp at this
-
-/-- Helper: if `evalEq` returns `(v, .value true)`, adding fuel preserves the
-    result. -/
-private theorem evalEq_value_true_mono
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval (n'+1) F env e' = (v', .value true))
-    (h : LExpr.evalEq n' F env m e1 e2 = (v, .value true)) :
-    LExpr.evalEq (n'+1) F env m e1 e2 = (v, .value true) := by
-  simp only [LExpr.evalEq] at h ⊢
-  split at h
-  · -- eql = some b
-    rename_i b0 h_eql
-    have h_fst : LExpr.const m (LConst.boolConst b0) = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd_pair : (LExpr.eval n' F env e1).snd.isValueTrue = true ∧
-                      (LExpr.eval n' F env e2).snd.isValueTrue = true := by
-      have := congrArg Prod.snd h; simp only [LExpr.EvalResult.value.injEq, Bool.and_eq_true] at this ; exact this
-    have h_e1_snd : LExpr.eval n' F env e1 =
-        ((LExpr.eval n' F env e1).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_snd_pair.1]
-    have h_e2_snd : LExpr.eval n' F env e2 =
-        ((LExpr.eval n' F env e2).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_snd_pair.2]
-    rw [ih_eval _ _ h_e1_snd, ih_eval _ _ h_e2_snd]
-    simp only
-    rw [h_eql]
-    simp only [LExpr.EvalResult.isValueTrue, Bool.and_self, Prod.mk.injEq, and_true]
-    exact h_fst
-  · -- eql = none → (.eq, .nonvalue), contradicting .value true
-    exfalso
-    have := congrArg Prod.snd h; simp at this
-
-/-- Helper: if `evalApp` returns `(v, .value true)`, adding fuel preserves the
-    result. -/
-private theorem evalApp_value_true_mono
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase)
-    (e e1 e2 v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval (n'+1) F env e' = (v', .value true))
-    (h : LExpr.evalApp n' F env e e1 e2 = (v, .value true)) :
-    LExpr.evalApp (n'+1) F env e e1 e2 = (v, .value true) := by
-  simp only [LExpr.evalApp] at h ⊢
-  -- Common closer for the abs and default branches (both share the shape
-  -- `((eval n' inner).fst, (eval n' inner).snd.combineValueFlag subsFull) = (v, .value true)`).
-  -- It returns lifted equations for `e1`, `e2`, and `inner`.
-  have closer : ∀ (inner : LExprM Tbase)
-      (h : ((LExpr.eval n' F env inner).fst,
-             (LExpr.eval n' F env inner).snd.combineValueFlag
-               ((LExpr.eval n' F env e1).snd.isValueTrue &&
-                (LExpr.eval n' F env e2).snd.isValueTrue)) = (v, .value true)),
-      LExpr.eval (n'+1) F env e1 = ((LExpr.eval n' F env e1).fst, .value true) ∧
-      LExpr.eval (n'+1) F env e2 = ((LExpr.eval n' F env e2).fst, .value true) ∧
-      LExpr.eval (n'+1) F env inner = (v, .value true) := by
-    intro inner h
-    have h_fst : (LExpr.eval n' F env inner).fst = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd : (LExpr.eval n' F env inner).snd.combineValueFlag
-        ((LExpr.eval n' F env e1).snd.isValueTrue &&
-         (LExpr.eval n' F env e2).snd.isValueTrue) = .value true := by
-      have := congrArg Prod.snd h; simp only at this; exact this
-    have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd
-    have h_e12 : (LExpr.eval n' F env e1).snd.isValueTrue = true ∧
-                 (LExpr.eval n' F env e2).snd.isValueTrue = true := by
-      rw [Bool.and_eq_true] at h_and; exact h_and.2
-    have h_e1_snd : LExpr.eval n' F env e1 =
-        ((LExpr.eval n' F env e1).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_e12.1]
-    have h_e2_snd : LExpr.eval n' F env e2 =
-        ((LExpr.eval n' F env e2).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_e12.2]
-    have h_inner_snd : LExpr.eval n' F env inner =
-        ((LExpr.eval n' F env inner).fst, .value true) := by rw [← h_and.1]
-    refine ⟨ih_eval _ _ h_e1_snd, ih_eval _ _ h_e2_snd, ?_⟩
-    have := ih_eval _ _ h_inner_snd; rw [h_fst] at this; exact this
-  split at h
-  · -- (eval n' e1).fst = .abs mAbs prettyName ty0 body1'
-    rename_i mAbs prettyName ty0 body1' h_e1_eq
-    split at h
-    · -- eqModuloMeta e e' → (e, .nonvalue), contradicts .value true
-      exfalso; have := congrArg Prod.snd h; simp at this
-    · rename_i h_neq
-      obtain ⟨h_e1_lift, h_e2_lift, h_inner_lift⟩ := closer _ h
-      rw [h_e1_lift, h_e2_lift]
-      rw [h_e1_eq]
-      simp only
-      rw [ite_eq_right h_neq, h_inner_lift]
-      simp [LExpr.EvalResult.isValueTrue, LExpr.EvalResult.combineValueFlag]
-  · -- (eval n' e1).fst is not .abs
-    rename_i h_e1_not_abs
-    split at h
-    · exfalso; have := congrArg Prod.snd h; simp at this
-    · rename_i h_neq
-      obtain ⟨h_e1_lift, h_e2_lift, h_inner_lift⟩ := closer _ h
-      rw [h_e1_lift, h_e2_lift]
-      split
-      · rename_i mAbs' nm' ty' body' h_abs_eq
-        exact absurd h_abs_eq (h_e1_not_abs mAbs' nm' ty' body')
-      · rename_i h_other
-        rw [ite_eq_right h_neq, h_inner_lift]
-        simp [LExpr.EvalResult.isValueTrue, LExpr.EvalResult.combineValueFlag]
-
-/-- Helper: if `evalCore` returns `(v, .value true)`, adding fuel preserves the
-    result. -/
-private theorem evalCore_value_true_mono
-    (n' : Nat) (F : @Factory Tbase) (env : Env Tbase) (e v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval (n'+1) F env e' = (v', .value true))
-    (h : LExpr.evalCore n' F env e = (v, .value true)) :
-    LExpr.evalCore (n'+1) F env e = (v, .value true) := by
-  cases e with
-  | const m c =>
-    simp only [LExpr.evalCore] at h ⊢; exact h
-  | op m n args =>
-    simp only [LExpr.evalCore] at h
-    exfalso
-    have := congrArg Prod.snd h; simp at this
-  | bvar m n =>
-    simp only [LExpr.evalCore] at h
-    exfalso
-    have := congrArg Prod.snd h; simp at this
-  | read m x ty =>
-    simp only [LExpr.evalCore, LocEnv.read] at h ⊢
-    grind
-  | abs m n ty body =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact h
-  | quant m qk n ty tr body =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact h
-  | app m e1 e2 =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalApp_value_true_mono n' F env _ _ _ _ ih_eval h
-  | eq m e1 e2 =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalEq_value_true_mono n' F env _ _ _ _ ih_eval h
-  | ite m c t f =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalIte_value_true_mono n' F env _ _ _ _ _ ih_eval h
-
-/-- A fully-reduced `evalShortCircuit` result carries over to any fuel and
-    environment at which `eval` reproduces the fully-reduced results of the first
-    fuel and environment. Gives both fuel monotonicity and the frame lemma. -/
-private theorem evalShortCircuit_value_true_transfer
-    (n₁ n₂ : Nat) (F : @Factory Tbase) (env₁ env₂ : Env Tbase)
-    (e op_expr a : LExprM Tbase) (rest : List (LExprM Tbase))
-    (ceval : ConcreteEval Tbase)
-    (v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n₁ F env₁ e' = (v', .value true) →
-        LExpr.eval n₂ F env₂ e' = (v', .value true))
-    (h : LExpr.evalShortCircuit n₁ F env₁ e op_expr a rest ceval = (v, .value true)) :
-    LExpr.evalShortCircuit n₂ F env₂ e op_expr a rest ceval = (v, .value true) := by
-  unfold LExpr.evalShortCircuit at h ⊢
-  simp only [LExpr.combineEvalResValueFlag_eq_pair] at h ⊢
-  split at h
-  · rename_i e' h_if
-    simp only [Prod.mk.injEq] at h
-    obtain ⟨h_fst, h_snd⟩ := h
-    obtain ⟨h_e', h_a⟩ := (andValue_eq_valueTrue_iff _ _).mp h_snd
-    have ha_lift := ih_eval a _ (Prod.ext rfl ((isValueTrue_eq_true_iff _).mp h_a))
-    have he_lift := ih_eval e' _ (Prod.ext h_fst h_e')
-    rw [ha_lift]
-    dsimp only
-    rw [h_if]
-    dsimp only
-    rw [he_lift]
-    simp [LExpr.EvalResult.combineValueFlag, LExpr.EvalResult.isValueTrue]
-  · simp at h
-
-/-- **Fuel monotonicity for `.value true`.** If `eval m F env e = (v, .value true)`,
-    then `eval (m+1) F env e = (v, .value true)`. -/
-theorem eval_value_true_mono (F : @Factory Tbase) (env : Env Tbase)
-    (m : Nat) (e : LExprM Tbase) (v : LExprM Tbase)
-    (h : LExpr.eval m F env e = (v, .value true)) :
-    LExpr.eval (m+1) F env e = (v, .value true) := by
-  induction m generalizing e v with
-  | zero =>
-    simp only [LExpr.eval] at h
-    by_cases hcan : LExpr.isValue F e = true
-    · rw [ite_eq_left hcan] at h
-      have hfe : v = e := by
-        have := congrArg Prod.fst h; simp only at this; exact this.symm
-      subst hfe
-      exact eval_value_identity (0 + 1) F env v hcan
-    · rw [ite_eq_right hcan] at h
-      have := congrArg Prod.snd h; simp at this
-  | succ n' ih =>
-    -- The inductive step factors two common lemmas: `arg_lift` (each fully-reduced
-    -- arg has its eval-result stable across fuel increments), and `args_lift`
-    -- (the same lift extended to the whole args list — `.map` and `.all` versions).
-    have arg_lift : ∀ a, (LExpr.eval n' F env a).snd.isValueTrue = true →
-        LExpr.eval (n'+1) F env a = ((LExpr.eval n' F env a).fst, .value true) := by
-      intro a h_ivt
-      have h_a_snd : LExpr.eval n' F env a =
-          ((LExpr.eval n' F env a).fst, .value true) := by
-        rw [← (isValueTrue_eq_true_iff _).mp h_ivt]
-      exact ih _ _ h_a_snd
-    -- Deduce the "all args fully-reduced" fact from a top-level `.combineValueFlag …`
-    -- equation.  This bundles two `rcases` chains that appeared 3× in the old
-    -- proof (inline body, ceval, and default).
-    have args_from_andValue : ∀ (inner : LExprM Tbase)
-        (args : List (LExprM Tbase)),
-        (LExpr.eval n' F env inner).snd.combineValueFlag
-          (args.all (fun a => (LExpr.eval n' F env a).snd.isValueTrue))
-            = LExpr.EvalResult.value true →
-        LExpr.eval n' F env inner =
-          ((LExpr.eval n' F env inner).fst, .value true) ∧
-        (∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true) := by
-      intro inner args h_snd
-      have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd
-      refine ⟨?_, ?_⟩
-      · rw [← h_and.1]
-      · rw [← List.all_eq_true]; exact h_and.2
-    -- Lift the whole args list from fuel n' to fuel n'+1 (both projections).
-    have list_lifts : ∀ (args : List (LExprM Tbase))
-        (h_all : ∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true),
-        args.map (fun a => (LExpr.eval (n'+1) F env a).fst) =
-          args.map (fun a => (LExpr.eval n' F env a).fst) ∧
-        (args.all fun a => (LExpr.eval (n'+1) F env a).snd.isValueTrue) = true := by
-      intro args h_all
-      refine ⟨?_, ?_⟩
-      · apply List.map_congr_left
-        intro a ha; rw [arg_lift a (h_all a ha)]
-      · rw [List.all_eq_true]
-        intro a ha; rw [arg_lift a (h_all a ha)]
-        simp [LExpr.EvalResult.isValueTrue]
-    -- Now the main analysis: split on `eval (n'+1) F env e`'s outer structure.
-    simp only [LExpr.eval] at h
-    revert h
-    split
-    · rename_i hcan; intro h
-      have hfe : v = e := by
-        have := congrArg Prod.fst h; simp only at this; exact this.symm
-      subst hfe
-      exact eval_value_identity (n' + 1 + 1) F env v hcan
-    · rename_i h_not_can
-      split
-      · rename_i op_expr args lfunc h_call
-        split
-        · -- shortCircuit call
-          rename_i a rest ceval h_sc
-          intro h
-          have h_lift := evalShortCircuit_value_true_transfer n' (n'+1) F env env e op_expr
-            a rest ceval v (fun e' v' hev => ih e' v' hev) h
-          simp only [LExpr.eval]
-          rw [ite_eq_right h_not_can, h_call]
-          dsimp only
-          rw [h_sc]
-          exact h_lift
-        rename_i h_sc
-        split
-        · -- inline branch
-          rename_i h_cond
-          have h_body_isSome : lfunc.body.isSome = true := by
-            simp only [Bool.and_eq_true] at h_cond; exact h_cond.1
-          split
-          · -- instantiateBody? = some
-            rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
-            intro h
-            -- `inner` is the substituted body evaluated at fuel n'.
-            let inner := LExpr.substFvarsLifting
-                ((lfunc.body.get h_body_isSome).applyTypeSubst tySubst)
-                (lfunc.inputs.keys.zip
-                  (List.map (fun a => (LExpr.eval n' F env a).fst) args))
-            have h_fst : (LExpr.eval n' F env inner).fst = v := by
-              have := congrArg Prod.fst h; simp only [List.all_map, List.map_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-            have h_snd_and : (LExpr.eval n' F env inner).snd.combineValueFlag
-                (args.all fun a => (LExpr.eval n' F env a).snd.isValueTrue) = .value true := by
-              have := congrArg Prod.snd h; simp only [List.all_map, List.map_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-            obtain ⟨h_inner_snd, h_argsAllFull⟩ := args_from_andValue inner args h_snd_and
-            obtain ⟨h_map_eq', h_argsAllFull_lift⟩ := list_lifts args h_argsAllFull
-            have h_new_lift := ih _ _ h_inner_snd
-            have h_map_eq'_prod : List.map Prod.fst
-                (args.map (fun a => LExpr.eval (n'+1) F env a)) =
-                List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-              rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]; exact h_map_eq'
-            show LExpr.eval (n'+1+1) F env e = (v, .value true)
-            conv => lhs; rw [LExpr.eval]
-            rw [ite_eq_right h_not_can, h_call]
-            dsimp only
-            rw [h_sc]
-            dsimp only
-            split
-            · rename_i h_cond_lift
-              rw [h_map_eq'_prod, h_ts]
-              simp only [LExpr.EvalResult.combineValueFlag,
-                LExpr.List_map_fst_map_eval, LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
-              rw [h_new_lift]
-              simp only [h_argsAllFull_lift, h_fst]
-              simp
-            · rename_i h_cond_lift
-              exfalso; apply h_cond_lift; rw [h_map_eq'_prod]; exact h_cond
-          · intro h
-            exfalso; have := congrArg Prod.snd h; simp at this
-        · -- non-inline branch
-          rename_i h_cond
-          split
-          · rename_i h_eval_cond
-            split
-            · -- concreteEval = none: certified when the rebuilt call is
-              -- a value on fully evaluated arguments
-              rename_i h_ceval_none
-              intro h
-              simp only [LExpr.combineEvalResValueFlag_eq_pair, Prod.mk.injEq] at h
-              obtain ⟨h_fst, h_snd⟩ := h
-              split at h_snd
-              case isFalse =>
-                exact absurd h_snd (by simp [LExpr.EvalResult.combineValueFlag])
-              rename_i h_can
-              have h_argsAllFull :
-                  (args.map (fun a => LExpr.eval n' F env a)).all
-                    (fun r => r.snd.isValueTrue) = true := by
-                simpa [LExpr.EvalResult.combineValueFlag] using h_snd
-              obtain ⟨h_map_eq, h_argsAllFull_lift⟩ :=
-                list_lifts args (fun a ha =>
-                  List.all_eq_true.mp h_argsAllFull _ (List.mem_map_of_mem ha))
-              have h_map_eq_prod : List.map Prod.fst
-                  (args.map (fun a => LExpr.eval (n'+1) F env a)) =
-                  List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-                rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]
-                exact h_map_eq
-              show LExpr.eval (n'+1+1) F env e = (v, .value true)
-              conv => lhs; rw [LExpr.eval]
-              rw [ite_eq_right h_not_can, h_call]
-              dsimp only
-              rw [h_sc]
-              dsimp only
-              split
-              · rename_i h_cond_lift
-                exfalso; apply h_cond; rw [← h_map_eq_prod]; exact h_cond_lift
-              · rw [h_map_eq_prod, ite_eq_left h_eval_cond]
-                simp only [LExpr.List_map_fst_map_eval]
-                rw [h_ceval_none]
-                dsimp only
-                simp only [LExpr.List_all_snd_isValueTrue_map_eval]
-                rw [h_argsAllFull_lift]
-                simp only [LExpr.List_map_fst_map_eval] at h_can h_fst
-                have h_can_v : LExpr.isValue F v = true :=
-                  h_fst ▸ h_can
-                simp [h_fst, h_can_v, LExpr.EvalResult.combineValueFlag]
-            · rename_i ceval h_ceval
-              split
-              · rename_i e' h_ceval_res
-                intro h
-                have h_fst : (LExpr.eval n' F env e').fst = v := by
-                  have := congrArg Prod.fst h; simp only [List.all_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-                have h_snd_and : (LExpr.eval n' F env e').snd.combineValueFlag
-                    (args.all fun a => (LExpr.eval n' F env a).snd.isValueTrue) = .value true := by
-                  have := congrArg Prod.snd h; simp only [List.all_map, LExpr.combineEvalResValueFlag_eq_pair] at this; exact this
-                obtain ⟨h_e'_snd, h_argsAllFull⟩ := args_from_andValue _ _ h_snd_and
-                obtain ⟨h_map_eq, h_argsAllFull_lift⟩ := list_lifts args h_argsAllFull
-                have h_map_eq_prod : List.map Prod.fst
-                    (args.map (fun a => LExpr.eval (n'+1) F env a)) =
-                    List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-                  rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]; exact h_map_eq
-                have h_e'_lift := ih _ _ h_e'_snd
-                show LExpr.eval (n'+1+1) F env e = (v, .value true)
-                conv => lhs; rw [LExpr.eval]
-                rw [ite_eq_right h_not_can, h_call]
-                dsimp only
-                rw [h_sc]
-                dsimp only
-                split
-                · rename_i h_cond_lift
-                  exfalso; apply h_cond; rw [← h_map_eq_prod]; exact h_cond_lift
-                · rename_i h_cond_lift
-                  simp only [LExpr.List_map_fst_map_eval] at h_ceval_res
-                  rw [h_map_eq_prod, ite_eq_left h_eval_cond]
-                  simp only [LExpr.List_map_fst_map_eval]
-                  rw [h_ceval]
-                  dsimp only
-                  rw [h_ceval_res]
-                  simp only [LExpr.combineEvalResValueFlag_eq_pair]
-                  rw [h_e'_lift]
-                  simp only [LExpr.EvalResult.combineValueFlag,
-                    LExpr.List_all_snd_isValueTrue_map_eval]
-                  rw [h_argsAllFull_lift, h_fst]
-                  simp
-              · intro h; exfalso; have := congrArg Prod.snd h; simp at this
-          · intro h; exfalso; have := congrArg Prod.snd h; simp at this
-      · rename_i h_nocall
-        intro h
-        have h_ec := evalCore_value_true_mono n' F env e v
-          (fun e' v' hev => ih e' v' hev) h
-        simp only [LExpr.eval]
-        rw [ite_eq_right h_not_can, h_nocall]
-        exact h_ec
-
-end eval_value_true_mono
 
 /-! ### `eval_value_true_add_fuel` and `eval_value_true_deterministic`
 
@@ -2169,215 +1890,43 @@ theorem eval_value_true_mono_le (F : @Factory Tbase) (env : Env Tbase)
 
 end evalFully_of_value_true
 
-/-! ## Part IV: Store-extension frame for `.value true` (`eval_frame`)
+/-! ## Part IV: Store-extension frame for fuel-stable results (`eval_full_frame`)
 
-A fully-reduced (`.value true`) evaluation result is preserved when the
+A fuel-stable (`.value true` or `.stuck`) evaluation result is preserved when the
 environment is extended pointwise (`EnvExtends`).  This is the store-extension
-monotonicity the Imperative pipeline needs of the evaluator.
+monotonicity the Imperative pipeline needs of the evaluator; `eval_frame` is the
+`.value true` instance.
 
 Contrast with `eval_env_congr` (Part I): that lemma demands the two environments
 *agree* on every free variable of `e` (`∀ x ∈ getVars e, env₁ x = env₂ x`).  A
-`.value true` evaluation, however, need not read every syntactic free variable —
+fuel-stable evaluation, however, need not read every syntactic free variable —
 e.g. an untaken `ite` branch's variables are in `getVars e` yet never consulted,
 so they may be undefined in `env` and defined in `env'`.  Such an `(env, env')`
 pair satisfies `EnvExtends` but *not* `eval_env_congr`'s agreement premise, so
 congruence cannot discharge the pipeline's obligation.  The frame lemma relies
-instead on the weaker `EnvExtends`: the `.value true` flag certifies every
+instead on the weaker `EnvExtends`: a fuel-stable result certifies that every
 variable the evaluation actually read resolved in `env`, and extension leaves
-those bindings unchanged, so the result is preserved.
+those bindings unchanged, so the result is preserved. It is an instance of the
+transfer lemma of Part II.
 -/
 
 section eval_frame
 
-/-- Frame for `evalIte`: transport a `.value true` result from `env` to `env'`
-at the same fuel, given the sub-evaluation transport `ih_eval`. -/
-private theorem evalIte_frame
-    (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (m : Tbase.Metadata) (c t f v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval n' F env' e' = (v', .value true))
-    (h : LExpr.evalIte n' F env m c t f = (v, .value true)) :
-    LExpr.evalIte n' F env' m c t f = (v, .value true) := by
-  simp only [LExpr.evalIte] at h ⊢
-  have closer : ∀ (br : LExprM Tbase) (mc : Tbase.Metadata)
-      (bcond : Bool)
-      (_h_c_eq : (LExpr.eval n' F env c).fst = LExpr.const mc (LConst.boolConst bcond))
-      (h : ((LExpr.eval n' F env br).fst,
-             (LExpr.eval n' F env br).snd.combineValueFlag
-               (LExpr.eval n' F env c).snd.isValueTrue) = (v, .value true)),
-      LExpr.eval n' F env' c = (LExpr.const mc (LConst.boolConst bcond), .value true) ∧
-      LExpr.eval n' F env' br = (v, .value true) := by
-    intro br mc bcond h_c_eq h
-    have h_fst : (LExpr.eval n' F env br).fst = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd_and : (LExpr.eval n' F env br).snd.combineValueFlag
-        (LExpr.eval n' F env c).snd.isValueTrue = .value true := by
-      have := congrArg Prod.snd h; simp only at this; exact this
-    have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd_and
-    have h_c_snd : LExpr.eval n' F env c =
-        ((LExpr.eval n' F env c).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_and.2]
-    have h_br_snd : LExpr.eval n' F env br =
-        ((LExpr.eval n' F env br).fst, .value true) := by rw [← h_and.1]
-    refine ⟨?_, ?_⟩
-    · have h_c_lift := ih_eval c _ h_c_snd; rw [h_c_eq] at h_c_lift; exact h_c_lift
-    · have h_br_lift := ih_eval _ _ h_br_snd; rw [h_fst] at h_br_lift; exact h_br_lift
-  split at h
-  · rename_i mc h_c_eq
-    obtain ⟨h_c_lift, h_t_lift⟩ := closer t mc true h_c_eq h
-    rw [h_c_lift, h_t_lift]
-    simp [LExpr.EvalResult.combineValueFlag, LExpr.EvalResult.isValueTrue]
-  · rename_i mc h_c_eq
-    obtain ⟨h_c_lift, h_f_lift⟩ := closer f mc false h_c_eq h
-    rw [h_c_lift, h_f_lift]
-    simp [LExpr.EvalResult.combineValueFlag, LExpr.EvalResult.isValueTrue]
-  · exfalso; have := congrArg Prod.snd h; simp at this
-
-/-- Frame for `evalEq`. -/
-private theorem evalEq_frame
-    (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (m : Tbase.Metadata) (e1 e2 v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval n' F env' e' = (v', .value true))
-    (h : LExpr.evalEq n' F env m e1 e2 = (v, .value true)) :
-    LExpr.evalEq n' F env' m e1 e2 = (v, .value true) := by
-  simp only [LExpr.evalEq] at h ⊢
-  split at h
-  · rename_i b0 h_eql
-    have h_fst : LExpr.const m (LConst.boolConst b0) = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd_pair : (LExpr.eval n' F env e1).snd.isValueTrue = true ∧
-                      (LExpr.eval n' F env e2).snd.isValueTrue = true := by
-      have := congrArg Prod.snd h; simp only [LExpr.EvalResult.value.injEq, Bool.and_eq_true] at this ; exact this
-    have h_e1_snd : LExpr.eval n' F env e1 =
-        ((LExpr.eval n' F env e1).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_snd_pair.1]
-    have h_e2_snd : LExpr.eval n' F env e2 =
-        ((LExpr.eval n' F env e2).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_snd_pair.2]
-    rw [ih_eval _ _ h_e1_snd, ih_eval _ _ h_e2_snd]
-    simp only
-    rw [h_eql]
-    simp only [LExpr.EvalResult.isValueTrue, Bool.and_self, Prod.mk.injEq, and_true]
-    exact h_fst
-  · exfalso
-    have := congrArg Prod.snd h; simp at this
-
-/-- Frame for `evalApp`. -/
-private theorem evalApp_frame
-    (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (e e1 e2 v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval n' F env' e' = (v', .value true))
-    (h : LExpr.evalApp n' F env e e1 e2 = (v, .value true)) :
-    LExpr.evalApp n' F env' e e1 e2 = (v, .value true) := by
-  simp only [LExpr.evalApp] at h ⊢
-  have closer : ∀ (inner : LExprM Tbase)
-      (h : ((LExpr.eval n' F env inner).fst,
-             (LExpr.eval n' F env inner).snd.combineValueFlag
-               ((LExpr.eval n' F env e1).snd.isValueTrue &&
-                (LExpr.eval n' F env e2).snd.isValueTrue)) = (v, .value true)),
-      LExpr.eval n' F env' e1 = ((LExpr.eval n' F env e1).fst, .value true) ∧
-      LExpr.eval n' F env' e2 = ((LExpr.eval n' F env e2).fst, .value true) ∧
-      LExpr.eval n' F env' inner = (v, .value true) := by
-    intro inner h
-    have h_fst : (LExpr.eval n' F env inner).fst = v := by
-      have := congrArg Prod.fst h; simp only at this; exact this
-    have h_snd : (LExpr.eval n' F env inner).snd.combineValueFlag
-        ((LExpr.eval n' F env e1).snd.isValueTrue &&
-         (LExpr.eval n' F env e2).snd.isValueTrue) = .value true := by
-      have := congrArg Prod.snd h; simp only at this; exact this
-    have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd
-    have h_e12 : (LExpr.eval n' F env e1).snd.isValueTrue = true ∧
-                 (LExpr.eval n' F env e2).snd.isValueTrue = true := by
-      rw [Bool.and_eq_true] at h_and; exact h_and.2
-    have h_e1_snd : LExpr.eval n' F env e1 =
-        ((LExpr.eval n' F env e1).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_e12.1]
-    have h_e2_snd : LExpr.eval n' F env e2 =
-        ((LExpr.eval n' F env e2).fst, .value true) := by
-      rw [← (isValueTrue_eq_true_iff _).mp h_e12.2]
-    have h_inner_snd : LExpr.eval n' F env inner =
-        ((LExpr.eval n' F env inner).fst, .value true) := by rw [← h_and.1]
-    refine ⟨ih_eval _ _ h_e1_snd, ih_eval _ _ h_e2_snd, ?_⟩
-    have := ih_eval _ _ h_inner_snd; rw [h_fst] at this; exact this
-  split at h
-  · rename_i mAbs prettyName ty0 body1' h_e1_eq
-    split at h
-    · exfalso; have := congrArg Prod.snd h; simp at this
-    · rename_i h_neq
-      obtain ⟨h_e1_lift, h_e2_lift, h_inner_lift⟩ := closer _ h
-      rw [h_e1_lift, h_e2_lift]
-      rw [h_e1_eq]
-      simp only
-      rw [ite_eq_right h_neq, h_inner_lift]
-      simp [LExpr.EvalResult.isValueTrue, LExpr.EvalResult.combineValueFlag]
-  · rename_i h_e1_not_abs
-    split at h
-    · exfalso; have := congrArg Prod.snd h; simp at this
-    · rename_i h_neq
-      obtain ⟨h_e1_lift, h_e2_lift, h_inner_lift⟩ := closer _ h
-      rw [h_e1_lift, h_e2_lift]
-      split
-      · rename_i mAbs' nm' ty' body' h_abs_eq
-        exact absurd h_abs_eq (h_e1_not_abs mAbs' nm' ty' body')
-      · rename_i h_other
-        rw [ite_eq_right h_neq, h_inner_lift]
-        simp [LExpr.EvalResult.isValueTrue, LExpr.EvalResult.combineValueFlag]
-
-/-- Frame for `evalCore`. -/
-private theorem evalCore_frame
-    (n' : Nat) (F : @Factory Tbase) (env env' : Env Tbase)
-    (hext : EnvExtends env env') (e v : LExprM Tbase)
-    (ih_eval : ∀ e' v', LExpr.eval n' F env e' = (v', .value true) →
-        LExpr.eval n' F env' e' = (v', .value true))
-    (h : LExpr.evalCore n' F env e = (v, .value true)) :
-    LExpr.evalCore n' F env' e = (v, .value true) := by
-  cases e with
-  | const m c =>
-    simp only [LExpr.evalCore] at h ⊢; exact h
-  | op m n args =>
-    simp only [LExpr.evalCore] at h
-    exfalso; have := congrArg Prod.snd h; simp at this
-  | bvar m n =>
-    simp only [LExpr.evalCore] at h
-    exfalso; have := congrArg Prod.snd h; simp at this
-  | read m x ty =>
-    simp only [LExpr.evalCore, LocEnv.read] at h ⊢
-    cases hxb : env x with
-    | none =>
-      rw [hxb] at h
-      exfalso; have := congrArg Prod.snd h; simp at this
-    | some w =>
-      rw [hxb] at h
-      rw [hext x w hxb]
-      exact h
-  | abs m n ty body =>
-    simp only [LExpr.evalCore] at h ⊢
-    rw [Prod.mk.injEq] at h
-    obtain ⟨h_fst, h_snd⟩ := h
-    split at h_snd
-    · rename_i hcan
-      have hnil := isValue_getVars_nil F _ hcan
-      have hag := env_agree_of_subst_getVars_nil env env' hext (LExpr.abs m n ty body) hnil
-      have hsub_eq : LExpr.substFvarsFromEnv env' (LExpr.abs m n ty body) =
-          LExpr.substFvarsFromEnv env (LExpr.abs m n ty body) :=
-        substFvarsFromEnv_env_congr env' env (LExpr.abs m n ty body)
-          (fun x hx => (hag x hx).symm)
-      rw [hsub_eq, ite_eq_left hcan, h_fst]
-    · exact absurd h_snd (by simp)
-  | quant m qk n ty tr body =>
-    simp only [LExpr.evalCore, Prod.mk.injEq] at h
-    cases h.2
-  | app m e1 e2 =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalApp_frame n' F env env' _ _ _ _ ih_eval h
-  | eq m e1 e2 =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalEq_frame n' F env env' _ _ _ _ ih_eval h
-  | ite m c t f =>
-    simp only [LExpr.evalCore] at h ⊢
-    exact evalIte_frame n' F env env' _ _ _ _ _ ih_eval h
+/-- **Store-extension frame for fuel-stable results.** If `eval n F env e` is fuel-stable
+    (`.value true` or `.stuck`) and `env'` keeps every binding of `env` (`EnvExtends`), then
+    `eval n F env' e` is the same result. -/
+theorem eval_full_frame
+    (F : @Factory Tbase) (env env' : Env Tbase) (hext : EnvExtends env env') (n : Nat)
+    (e : LExprM Tbase) (h : (LExpr.eval n F env e).snd.isFull = true) :
+    LExpr.eval n F env' e = LExpr.eval n F env e := by
+  induction n generalizing e with
+  | zero =>
+    simp only [LExpr.eval] at h ⊢
+    split at h <;> simp_all [isFull_ctors]
+  | succ n ih =>
+    refine eval_succ_full_transfer ih hext (fun e hv => ?_) h
+    exact substFvarsFromEnv_env_congr env' env e fun x hx =>
+      (env_agree_of_subst_getVars_nil env env' hext e (isValue_getVars_nil F _ hv) x hx).symm
 
 /-- **Store-extension frame lemma for `LExpr.eval`.** A fully-reduced result is
 preserved under any pointwise extension of the environment.
@@ -2392,213 +1941,8 @@ theorem eval_frame
     (F : @Factory Tbase) (env env' : Env Tbase) (hext : EnvExtends env env') :
     ∀ (n : Nat) (e v : LExprM Tbase),
       LExpr.eval n F env e = (v, LExpr.EvalResult.value true) →
-      LExpr.eval n F env' e = (v, LExpr.EvalResult.value true) := by
-  intro n
-  induction n with
-  | zero =>
-    intro e v h
-    simp only [LExpr.eval] at h
-    by_cases hcan : LExpr.isValue F e = true
-    · rw [ite_eq_left hcan] at h
-      have hfe : v = e := by
-        have := congrArg Prod.fst h; simp only at this; exact this.symm
-      subst hfe
-      exact eval_value_identity 0 F env' v hcan
-    · rw [ite_eq_right hcan] at h
-      have := congrArg Prod.snd h; simp at this
-  | succ n' ih =>
-    intro e v h
-    have arg_lift : ∀ a, (LExpr.eval n' F env a).snd.isValueTrue = true →
-        LExpr.eval n' F env' a = ((LExpr.eval n' F env a).fst, .value true) := by
-      intro a h_ivt
-      have h_a_snd : LExpr.eval n' F env a =
-          ((LExpr.eval n' F env a).fst, .value true) := by
-        rw [← (isValueTrue_eq_true_iff _).mp h_ivt]
-      exact ih _ _ h_a_snd
-    have args_from_andValue : ∀ (inner : LExprM Tbase)
-        (args : List (LExprM Tbase)),
-        (LExpr.eval n' F env inner).snd.combineValueFlag
-          (args.all (fun a => (LExpr.eval n' F env a).snd.isValueTrue))
-            = LExpr.EvalResult.value true →
-        LExpr.eval n' F env inner =
-          ((LExpr.eval n' F env inner).fst, .value true) ∧
-        (∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true) := by
-      intro inner args h_snd
-      have h_and := (andValue_eq_valueTrue_iff _ _).mp h_snd
-      refine ⟨?_, ?_⟩
-      · rw [← h_and.1]
-      · rw [← List.all_eq_true]; exact h_and.2
-    have list_lifts : ∀ (args : List (LExprM Tbase))
-        (h_all : ∀ a ∈ args, (LExpr.eval n' F env a).snd.isValueTrue = true),
-        args.map (fun a => (LExpr.eval n' F env' a).fst) =
-          args.map (fun a => (LExpr.eval n' F env a).fst) ∧
-        (args.all fun a => (LExpr.eval n' F env' a).snd.isValueTrue) = true := by
-      intro args h_all
-      refine ⟨?_, ?_⟩
-      · apply List.map_congr_left
-        intro a ha; rw [arg_lift a (h_all a ha)]
-      · rw [List.all_eq_true]
-        intro a ha; rw [arg_lift a (h_all a ha)]
-        simp [LExpr.EvalResult.isValueTrue]
-    simp only [LExpr.eval] at h
-    revert h
-    split
-    · rename_i hcan; intro h
-      have hfe : v = e := by
-        have := congrArg Prod.fst h; simp only at this; exact this.symm
-      subst hfe
-      exact eval_value_identity (n' + 1) F env' v hcan
-    · rename_i h_not_can
-      split
-      · rename_i op_expr args lfunc h_call
-        split
-        · -- shortCircuit call
-          rename_i a rest ceval h_sc
-          intro h
-          have h_lift := evalShortCircuit_value_true_transfer n' n' F env env' e op_expr
-            a rest ceval v (fun e' v' hev => ih e' v' hev) h
-          simp only [LExpr.eval]
-          rw [ite_eq_right h_not_can, h_call]
-          dsimp only
-          rw [h_sc]
-          exact h_lift
-        rename_i h_sc
-        split
-        · -- inline branch
-          rename_i h_cond
-          have h_body_isSome : lfunc.body.isSome = true := by
-            simp only [Bool.and_eq_true] at h_cond; exact h_cond.1
-          split
-          · rename_i inlined h_ts
-            obtain ⟨tySubst, -, rfl⟩ := LFuncG.instantiateBody?_eq_some.mp h_ts
-            intro h
-            let inner := LExpr.substFvarsLifting
-                ((lfunc.body.get h_body_isSome).applyTypeSubst tySubst)
-                (lfunc.inputs.keys.zip
-                  (List.map (fun a => (LExpr.eval n' F env a).fst) args))
-            have h_fst : (LExpr.eval n' F env inner).fst = v := by
-              have := congrArg Prod.fst h; simp only [List.all_map, List.map_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-            have h_snd_and : (LExpr.eval n' F env inner).snd.combineValueFlag
-                (args.all fun a => (LExpr.eval n' F env a).snd.isValueTrue) = .value true := by
-              have := congrArg Prod.snd h; simp only [List.all_map, List.map_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-            obtain ⟨h_inner_snd, h_argsAllFull⟩ := args_from_andValue inner args h_snd_and
-            obtain ⟨h_map_eq', h_argsAllFull_lift⟩ := list_lifts args h_argsAllFull
-            have h_new_lift := ih _ _ h_inner_snd
-            have h_map_eq'_prod : List.map Prod.fst
-                (args.map (fun a => LExpr.eval n' F env' a)) =
-                List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-              rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]; exact h_map_eq'
-            show LExpr.eval (n'+1) F env' e = (v, .value true)
-            conv => lhs; rw [LExpr.eval]
-            rw [ite_eq_right h_not_can, h_call]
-            dsimp only
-            rw [h_sc]
-            dsimp only
-            split
-            · rename_i h_cond_lift
-              rw [h_map_eq'_prod, h_ts]
-              simp only [LExpr.EvalResult.combineValueFlag,
-                LExpr.List_map_fst_map_eval, LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
-              rw [h_new_lift]
-              simp only [h_argsAllFull_lift, h_fst]
-              simp
-            · rename_i h_cond_lift
-              exfalso; apply h_cond_lift; rw [h_map_eq'_prod]; exact h_cond
-          · intro h
-            exfalso; have := congrArg Prod.snd h; simp at this
-        · -- non-inline branch
-          rename_i h_cond
-          split
-          · rename_i h_eval_cond
-            split
-            · -- concreteEval = none: certified when the rebuilt call is
-              -- a value on fully evaluated arguments
-              rename_i h_ceval_none
-              intro h
-              simp only [LExpr.combineEvalResValueFlag_eq_pair, Prod.mk.injEq] at h
-              obtain ⟨h_fst, h_snd⟩ := h
-              split at h_snd
-              case isFalse =>
-                exact absurd h_snd (by simp [LExpr.EvalResult.combineValueFlag])
-              rename_i h_can
-              have h_argsAllFull :
-                  (args.map (fun a => LExpr.eval n' F env a)).all
-                    (fun r => r.snd.isValueTrue) = true := by
-                simpa [LExpr.EvalResult.combineValueFlag] using h_snd
-              obtain ⟨h_map_eq, h_argsAllFull_lift⟩ :=
-                list_lifts args (fun a ha =>
-                  List.all_eq_true.mp h_argsAllFull _ (List.mem_map_of_mem ha))
-              have h_map_eq_prod : List.map Prod.fst
-                  (args.map (fun a => LExpr.eval n' F env' a)) =
-                  List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-                rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]
-                exact h_map_eq
-              show LExpr.eval (n'+1) F env' e = (v, .value true)
-              conv => lhs; rw [LExpr.eval]
-              rw [ite_eq_right h_not_can, h_call]
-              dsimp only
-              rw [h_sc]
-              dsimp only
-              split
-              · rename_i h_cond_lift
-                exfalso; apply h_cond; rw [← h_map_eq_prod]; exact h_cond_lift
-              · rw [h_map_eq_prod, ite_eq_left h_eval_cond]
-                simp only [LExpr.List_map_fst_map_eval]
-                rw [h_ceval_none]
-                dsimp only
-                simp only [LExpr.List_all_snd_isValueTrue_map_eval]
-                rw [h_argsAllFull_lift]
-                simp only [LExpr.List_map_fst_map_eval] at h_can h_fst
-                have h_can_v : LExpr.isValue F v = true :=
-                  h_fst ▸ h_can
-                simp [h_fst, h_can_v, LExpr.EvalResult.combineValueFlag]
-            · rename_i ceval h_ceval
-              split
-              · rename_i e' h_ceval_res
-                intro h
-                have h_fst : (LExpr.eval n' F env e').fst = v := by
-                  have := congrArg Prod.fst h; simp only [List.all_map, LExpr.combineEvalResValueFlag_eq_pair] at this ; exact this
-                have h_snd_and : (LExpr.eval n' F env e').snd.combineValueFlag
-                    (args.all fun a => (LExpr.eval n' F env a).snd.isValueTrue) = .value true := by
-                  have := congrArg Prod.snd h; simp only [List.all_map, LExpr.combineEvalResValueFlag_eq_pair] at this; exact this
-                obtain ⟨h_e'_snd, h_argsAllFull⟩ := args_from_andValue _ _ h_snd_and
-                obtain ⟨h_map_eq, h_argsAllFull_lift⟩ := list_lifts args h_argsAllFull
-                have h_map_eq_prod : List.map Prod.fst
-                    (args.map (fun a => LExpr.eval n' F env' a)) =
-                    List.map Prod.fst (args.map (fun a => LExpr.eval n' F env a)) := by
-                  rw [LExpr.List_map_fst_map_eval, LExpr.List_map_fst_map_eval]; exact h_map_eq
-                have h_e'_lift := ih _ _ h_e'_snd
-                show LExpr.eval (n'+1) F env' e = (v, .value true)
-                conv => lhs; rw [LExpr.eval]
-                rw [ite_eq_right h_not_can, h_call]
-                dsimp only
-                rw [h_sc]
-                dsimp only
-                split
-                · rename_i h_cond_lift
-                  exfalso; apply h_cond; rw [← h_map_eq_prod]; exact h_cond_lift
-                · rename_i h_cond_lift
-                  simp only [LExpr.List_map_fst_map_eval] at h_ceval_res
-                  rw [h_map_eq_prod, ite_eq_left h_eval_cond]
-                  simp only [LExpr.List_map_fst_map_eval]
-                  rw [h_ceval]
-                  dsimp only
-                  rw [h_ceval_res]
-                  simp only [LExpr.combineEvalResValueFlag_eq_pair]
-                  rw [h_e'_lift]
-                  simp only [LExpr.EvalResult.combineValueFlag,
-                    LExpr.List_all_snd_isValueTrue_map_eval]
-                  rw [h_argsAllFull_lift, h_fst]
-                  simp
-              · intro h; exfalso; have := congrArg Prod.snd h; simp at this
-          · intro h; exfalso; have := congrArg Prod.snd h; simp at this
-      · rename_i h_nocall
-        intro h
-        have h_ec := evalCore_frame n' F env env' hext e v
-          (fun e' v' hev => ih e' v' hev) h
-        simp only [LExpr.eval]
-        rw [ite_eq_right h_not_can, h_nocall]
-        exact h_ec
+      LExpr.eval n F env' e = (v, LExpr.EvalResult.value true) := fun n e v h => by
+  rw [eval_full_frame F env env' hext n e (by rw [h]; rfl), h]
 
 end eval_frame
 

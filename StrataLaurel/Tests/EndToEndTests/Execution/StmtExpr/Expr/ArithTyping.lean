@@ -80,6 +80,11 @@ procedure unknownPromotesToNeighbour()
   check (<?> + 1) == 2.0
 //      ^^^^^^^^^^^^^^^^ error: cannot compare 'int' with 'real' using '=='
 };
+// current cortex-resolve: missing L24 error: no overload of '$add' matches the argument types
+// current cortex-resolve: missing L32 error: no overload of '$add' matches the argument types
+// current cortex-resolve: missing L54 error: cannot compare 'int' with 'real' using '=='
+// current cortex-resolve: extra L54 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L54 strata-bug: cannot translate Unknown type to Core
 #end
 
 -- Operators applied only to holes are accepted: the holes take the context's type, or `int` in
@@ -145,4 +150,5 @@ procedure comparedHolesUntyped()
 //         ^^^ error: could not infer type
 //               ^^^ error: could not infer type
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core]
 #end

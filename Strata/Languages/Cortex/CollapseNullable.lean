@@ -13,9 +13,11 @@ The rewriting of `LowerCompositesRef.lowerNullable`, on the route over the heap 
 `NullableRef` at a class payload becomes the reference sort, `null` being the null reference
 (`Ref.null` on this route).
 
-- the type `NullableRef<C>` of the generic declaration (Laurel's `NullableRef<T>`) at a class `C`
-  or at `Ref`, and the type `NullableRef` of the monomorphic one (the Java prelude's, whose payload
-  is a class), become `Ref`;
+- the type `NullableRef<C>` of the generic declaration (Laurel's `NullableRef<T>`, the Java
+  prelude's too) at a class `C`, at `$Composite` or at `Ref`, and the type `NullableRef` of a
+  monomorphic declaration, should a program have one, become `Ref`. `LowerCompositesRef.run` has
+  made each `NullableRef<T>` at a class or an array type the constrained type `NullableRef$…` over
+  `NullableRef<$Composite>`, so the types reaching here are the bases and the operators' types;
 - the constructor `Null()` becomes `null`, `NonNull(r)` becomes `wrap r`, the tester `isNonNull(n)`
   becomes `!(n == null)`, `isNull(n)` becomes `n == null` (the testers of the generic declaration
   are `NullableRef..isNonNull` and `NullableRef..isNull`, those of the Java prelude's `isNonNull`
@@ -81,10 +83,12 @@ where
     else none
   | _ => none
 
-/-- The rewriting: expressions collapsed first, while the operators still carry their types,
-then the types, and the monomorphic declaration dropped. -/
-def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → Expr := id)
-    (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) : UnorderedProgram :=
+/-- The rewriting with the type map `ty`, and `elem` on the element types of the array commands:
+expressions collapsed first, while the operators still carry their types, then the types, and the
+monomorphic declaration dropped. -/
+def runWith (Γ : UnorderedProgram) (ty elem : LMonoTy → LMonoTy) (null : Expr)
+    (wrap : Expr → Expr := id) (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) :
+    UnorderedProgram :=
   let g := collapseExpr Γ null wrap unwrap unwrapSafe
   let p := { Γ with
     globalInit := Γ.globalInit.map (mapBaseCmd g id)
@@ -96,9 +100,14 @@ def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → 
         requires := pr.requires.map fun (pre : Precondition) => { pre with cond := g pre.cond }
         ensures := pr.ensures.map fun (post : Postcondition) => { post with cond := g post.cond }
         body := pr.body.map (mapBody (fun c => [mapCmdExprs g id c]) g) } }
-  let p := p.mapMonoTys (collapseTy Γ refT)
+  let p := p.mapMonoTys ty elem
   { p with
     datatypes := p.datatypes.filter fun d => !(d.name == nullableName && d.typeArgs.isEmpty) }
+
+/-- The rewriting (`runWith`) with the type map `collapseTy`, on every type. -/
+def run (Γ : UnorderedProgram) (refT : LMonoTy) (null : Expr) (wrap : Expr → Expr := id)
+    (unwrap : Expr → Expr := id) (unwrapSafe : Expr → Expr := unwrap) : UnorderedProgram :=
+  runWith Γ (collapseTy Γ refT) (collapseTy Γ refT) null wrap unwrap unwrapSafe
 
 end -- public section
 

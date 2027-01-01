@@ -273,8 +273,9 @@ private theorem sim_cmd (hc : ∀ a b, f a = g b → Expression.eval F σa a = E
     · obtain ⟨e', rfl, he'⟩ := cmap_assert_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he
-      refine ⟨rfl, by simp, _, .cmd (c := .cmd (.assert l e' md)) .eval_assert, by simp, ⟨_, rfl, .eval_assert⟩,
-        .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil⟩
+      refine ⟨rfl, by simp, _, .cmd (c := .cmd (.assert l e' md)) .eval_assert, by simp,
+        ⟨_, rfl, .eval_assert⟩, .cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩
+          (.cons ⟨rfl, rfl, rfl, rfl, rfl, rfl, he'.symm⟩ .nil)⟩
     · obtain ⟨e', rfl, he'⟩ := cmap_check_inv (l := l) (x := f e) (md := md)
         (hc'.trans (by simp only [Command.mapExpr]))
       cases he

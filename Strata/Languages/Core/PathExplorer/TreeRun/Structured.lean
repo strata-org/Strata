@@ -15,6 +15,7 @@ public import Strata.Transform.DefInlineRewriteCorrect
 import all Strata.Languages.Core.PathExplorer.TreeRun.Step
 import all Strata.Languages.Core.PathExplorer.TreeRun.Names
 import all Strata.Languages.Core.PathExplorer.TreeRun.Tree
+import all Strata.Languages.Core.PathExplorer.TreeRun.TreeAny
 import all Strata.Languages.Core.PathExplorer.TreeRun.Scope
 import all Strata.DL.Imperative.InterpreterConfig
 import all Strata.DL.Imperative.Interpreter
@@ -38,13 +39,12 @@ import Strata.Util.ListUtilsProps
 /-! # Structured bodies: tree shape, scoping and text
 
 The steps of a structured body (`structuredShape`) meet `StepGrows`, `StepRels` and `StepKnown`
-for `CfgIn`, and skip only closed checks (all private), so the tree of a structured procedure's
-run is shaped (`exploreProcWith_structured_treeShaped`), scoped and typed
-(`exploreWith_structured_scoped`, `exploreProcWith_structured_typed`,
-`exploreProcWith_structured_scoped`), and starts at the empty point
-(`exploreProcWith_structured_rootEmpty`). The conditions on the statements these results take,
-that every free variable is annotated (`stmtAnn`) and that annotations are ground and operators
-are at instances of the factory's functions (`stmtGT`), give `BlockOKA` (`blockOKA_of`).
+for `CfgIn`, and skip only closed checks (all private), so under any merge policy the tree of a
+structured procedure's run is shaped (`exploreProcWith_structured_treeShaped`) and starts at the
+empty point (`exploreProcWith_structured_rootEmpty`); `TreeRun.ScopeAny` shows it scoped and
+typed. The conditions on the statements these results take, that every free variable is
+annotated (`stmtAnn`) and that annotations are ground and operators are at instances of the
+factory's functions (`stmtGT`), give `BlockOKA` (`blockOKA_of`).
 -/
 
 namespace Core.SymExec
@@ -388,24 +388,6 @@ private theorem deadBranchObls_form {scfg : ExploreCfg} (c : StmtConfig scfg)
         rcases List.mem_singleton.1 hq with rfl <;> exact freeVars_core_false
   · cases ho
 
-/-- **The explorer's tree over a structured body is scoped** (`TreeScoped`): under the policy
-    that never merges, from a start with no open joins, no choices, definitions,
-    path condition or obligations, an empty memo, and a configuration `CfgIn` a set `B` of
-    annotated names that gives each name one annotation, below the start's counter. -/
-public theorem exploreWith_structured_scoped {scfg : ExploreCfg} {σ : Type} {maxSteps : Nat}
-    {start : Entry (StmtConfig scfg) σ} {cl : ExplorerClient σ} {proc : String} {B : NameSet}
-    (hj : start.joins = []) (hpc : start.st.pc = [])
-    (hch : start.st.choices = []) (hdefs : start.st.defs = []) (hseg : start.st.segment = [])
-    (hmemo : MemoSound start.st.memo start.st.defs) (hB : KnownFunctional B)
-    (hBb : ∀ p, B p → ∃ k < start.st.next, ∃ nm, p.1 = symIdent scfg.pre k nm)
-    {F : Lambda.Factory CoreLParams} (hk : CfgIn scfg F (PathKnown B start.st) start.cfg)
-    (htypes : ∀ (y : CoreIdent) (τ : LMonoTy), start.st.types[y]? = some τ → τ.IsGround) :
-    RunTyped scfg.pre
-      (exploreWith (structuredShape scfg) maxSteps start cl .never proc).result.nodes
-      (exploreWith (structuredShape scfg) maxSteps start cl .never proc).result.unreached :=
-  exploreWith_scoped structured_stepRels structured_stepKnown deadBranchObls_form hj hpc hch hdefs
-    hseg hmemo hB hBb hk htypes
-
 /-! ### The checks no path reached -/
 
 section MapInv
@@ -577,73 +559,36 @@ public theorem blockOKA_of {pre : String} {F : Lambda.Factory CoreLParams} {ss :
 
 /-! ## Procedures -/
 
-/-- **The tree of a structured procedure's run is shaped**: under the policy that never merges,
-    `exploreProcWith` on a structured body gives a `TreeShaped` tree with no merged
-    continuations. -/
+/-- **The tree of a structured procedure's run is shaped**: under any merge policy,
+    `exploreProcWith` on a structured body gives a `TreeShaped` tree. -/
 public theorem exploreProcWith_structured_treeShaped {σ : Type} (cfg : ExploreCfg)
     (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
     (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {body : List Statement} {opq : Bool} (hb : p.body = .structured body opq) :
+    (free : Bool) (pol : MergePolicy) {body : List Statement} {opq : Bool}
+    (hb : p.body = .structured body opq) :
     TreeShaped (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes ∧
-      NoCont (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes := by
+        (pol := pol) (procNamesFree := free)).result.nodes := by
   unfold exploreProcWith
   simp only [hb]
   rw [addUnreached_nodes]
-  exact exploreWith_treeShaped structured_stepGrows rfl
+  refine (exploreWith_treeShaped structured_stepGrows structured_stepRels rfl ?_).1
+  exact fun _ h => by cases h
 
-/-- **The run of a structured procedure is typed** (`RunTyped`, for the run's symbol prefix):
-    under the policy that never merges, for a factory meeting the conditions of evaluator
-    soundness, a procedure none of whose names the run's symbols could take (`ProcNamesFree`),
-    and statements that are `BlockOKA` for the run's prefix. -/
-public theorem exploreProcWith_structured_typed {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {body : List Statement} {opq : Bool} (hb : p.body = .structured body opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : BlockOKA (procCfg cfg p extraNames tag free).pre F (p.contractWrapped body)) :
-    RunTyped (procCfg cfg p extraNames tag free).pre
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.unreached := by
-  rw [contractWrapped_eq] at htext
-  obtain ⟨B, hB, hBb, hE⟩ := procStart_known cfg p extraNames tag hfree hsig hF
-  unfold exploreProcWith
-  simp only [hb]
-  refine addUnreached_typed ?_ (stmtCheckObls_closed _)
-  exact exploreWith_structured_scoped (B := B) rfl rfl rfl rfl rfl (MemoSound.empty _) hB hBb
-    ⟨htext, hE⟩ (procTypes_ground p hsig)
-
-/-- **The tree of a structured procedure's run is scoped** (`TreeScoped`, for the run's symbol
-    prefix), under the conditions of `exploreProcWith_structured_typed`. -/
-public theorem exploreProcWith_structured_scoped {σ : Type} (cfg : ExploreCfg)
-    (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
-    (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {body : List Statement} {opq : Bool} (hb : p.body = .structured body opq)
-    (hF : ExplorerFactoryOK F) (hfree : ProcNamesFree free p)
-    (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround)
-    (htext : BlockOKA (procCfg cfg p extraNames tag free).pre F (p.contractWrapped body)) :
-    TreeScoped (procCfg cfg p extraNames tag free).pre
-      (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes :=
-  (exploreProcWith_structured_typed cfg maxSteps runFuel F p cl start? extraNames tag free hb hF
-    hfree hsig htext).treeScoped
-
-/-- **The root of a structured procedure's run starts at the empty point**, under the policy
-    that never merges. -/
+/-- **The root of a structured procedure's run starts at the empty point**, under any merge
+    policy. -/
 public theorem exploreProcWith_structured_rootEmpty {σ : Type} (cfg : ExploreCfg)
     (maxSteps runFuel : Nat) (F : Lambda.Factory CoreLParams) (p : Procedure)
     (cl : ExplorerClient σ) (start? : Option σ) (extraNames : List String) (tag : String)
-    (free : Bool) {body : List Statement} {opq : Bool} (hb : p.body = .structured body opq) :
+    (free : Bool) (pol : MergePolicy) {body : List Statement} {opq : Bool}
+    (hb : p.body = .structured body opq) :
     ∀ n, (exploreProcWith cfg maxSteps runFuel F p cl start? extraNames tag
-        (pol := .never) (procNamesFree := free)).result.nodes[0]? = some n →
+        (pol := pol) (procNamesFree := free)).result.nodes[0]? = some n →
       n.startSnap = ([], []) := by
   unfold exploreProcWith
   simp only [hb]
   rw [addUnreached_nodes]
-  exact exploreWith_rootEmpty rfl
+  refine RootEmpty.root
+    (exploreWith_treeShaped structured_stepGrows structured_stepRels rfl ?_).2
+  exact fun _ h => by cases h
 
 end Core.SymExec

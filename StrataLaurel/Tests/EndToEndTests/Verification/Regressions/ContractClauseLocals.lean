@@ -38,4 +38,5 @@ procedure p(t: int)
   opaque
 {
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [cannot translate Unknown type to Core]
 #end

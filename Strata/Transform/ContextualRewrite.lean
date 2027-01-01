@@ -211,11 +211,12 @@ def defineVar (env : Env Theories) (fs : Facts) (x : CoreIdent) (ty : Expression
   if e.hasBVar || (HasFvars.getFvars (P := Expression) e).contains x then pure fs
   else assumeFact env fs (.eq valueLoc (.read valueLoc x ty.toMonoType?) e)
 
-/-- The command `c` with its goal rewritten if it is an `assert` or a `check`, and the facts after
-    it. -/
+/-- The command `c` with its goal rewritten if it is a `check`, and the facts after it. An
+    `assert` is kept as it is, since its condition is also assumed after it is checked; the
+    pipeline rewrites every `assert` into a `check` and an `assume` before this phase. -/
 def stepCmd (env : Env Theories) (fs : Facts) (c : Command) : WalkM (Command × Facts) :=
   match c with
-  | .cmd (.assert l e md) => do return (.cmd (.assert l (← replaceGoal env fs e) md), fs)
+  | .cmd (.assert ..) => pure (c, fs)
   | .cmd (.check l e md) => do return (.cmd (.check l (← replaceGoal env fs e) md), fs)
   | .cmd (.cover ..) => pure (c, fs)
   | .cmd (.assume _ e _) => do return (c, ← assumeFact env fs e)
@@ -709,6 +710,8 @@ def Core.contextualRewritePhase : Core.PipelinePhase :=
   { Core.modelPreservingPipelinePhase "contextualRewrite" (maintainsIdentPrefixes := true)
     Core.ContextualRewrite.runContextualRewrite
     (requires := factSet![.noCalls, .noPrecondsFromFuncs, .typeAnnotated])
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites the condition of each
+    -- assertion, keeping its kind.
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                          .noLoopInvariants, .noLoopMeasures, .uniqueInits, .loopBodyNoInits,
                          .staticSingleAssignment, .noBetaRedexes, .noPrecondsFromFuncs,
@@ -718,7 +721,7 @@ def Core.contextualRewritePhase : Core.PipelinePhase :=
                          .noInits, .treeForm, .exitsCovered, .armsHaveObligations,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     with
     transform := Core.ContextualRewrite.runContextualRewrite
     -- `closedFunctionBodies`, `groundFunctionBodies`: proved, since functions are unchanged

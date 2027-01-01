@@ -1339,7 +1339,8 @@ def translateProcedure (cortexName : String) (proc : Strata.Laurel.Procedure) : 
   let body ← impl.mapM fun b => translateBody proc b
   let md := identMd proc.name
   let md := if proc.isInterpretEntry then md.pushElem Imperative.MetaData.interpretEntry (.switch true) else md
-  return { name := cortexName, inputs, outputs, throws, body, md, requires, ensures }
+  return { name := cortexName, inputs, outputs, throws, throwsInferred := proc.throwsInferred, body, md,
+           requires, ensures }
 
 def translateComposite (c : CompositeType) : CM Cortex.CompositeDecl := do
   unless c.typeArgs.isEmpty do unsupported c.name.source "generic composite types"

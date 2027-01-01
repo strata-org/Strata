@@ -52,11 +52,14 @@ def termCheckPipelinePhase : PipelinePhase where
   -- an abstraction argument leaves a redex behind. `noPolymorphicFunctions` is not
   -- claimed because a rank function is generic in its datatype's type parameters;
   -- `monomorphizeFunctions`, which runs after `termCheck`, specializes it.
+  -- `noAssertOnlyCheckAssume` is proved, as every fact that reads only procedures: the phase keeps
+  -- every procedure (`termCheck_keeps`).
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                        .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles,
-                       .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared, .triggerOpsInTriggers]
+                       .closedFunctionBodies, .typesWellKinded, .typesWellKindedAtDeclared,
+                       .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
   -- `typeAnnotated`: every generated rank function, axiom and lemma has to be shown fully
   -- annotated, through the measures, the specialized rank axioms and the abstraction of
   -- the block's calls in each lemma. Believed true: the generators annotate every operator

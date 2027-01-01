@@ -262,7 +262,8 @@ private theorem di_runS [LawfulBEq P.Ident] [LawfulHasVal P] (hL : DefInlineLaws
   | _, _, _, _, .cmd (c := .cmd (.assert l e md)) h, st, _, _, _, hC, hI, hΓ, hA, hR => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.assert_inv h
     have hT := storeTypes_substFn hΓ hR (e := e) hA
-    exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rwE_sem hL hC hI e hT⟩ .nil,
+    exact ⟨_, .cmd .eval_assert, .cons ⟨rfl, rfl, rfl, rfl, rwE_sem hL hC hI e hT⟩
+        (.cons ⟨rfl, rfl, rfl, rfl, fun he => (rwE_sem hL hC hI e hT).trans he⟩ .nil),
       fun σ' ho => by cases ho; exact ⟨hC, hI, hΓ, hR⟩⟩
   | _, _, _, _, .cmd (c := .cmd (.check l e md)) h, st, _, _, _, hC, hI, hΓ, hA, hR => by
     obtain ⟨rfl, rfl⟩ := EvalCmdE.check_inv h

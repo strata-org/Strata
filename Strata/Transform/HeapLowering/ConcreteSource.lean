@@ -226,6 +226,15 @@ def hasPolymorphicRecursion (p : Program) : Bool :=
     | .recFuncBlock fs _ => fs.any fun f => !f.typeArgs.isEmpty
     | _ => false
 
+/-- An axiom attached to a polymorphic function holds at every type, including the sort of
+    the split's residual table, `Map Ref (Map FieldId $__heapRest)`, which no source heap
+    stores. At that sort it constrains only the split's residual table. Keep the concrete
+    layout for these programs. The caller's factory rows are outside the program:
+    `Hosting.checkLayoutFactory` refuses a polymorphic row with an axiom or a recursive
+    definition. -/
+def hasPolymorphicAxiom (p : Program) : Bool :=
+  p.decls.any fun d => d.functions.any fun f => !f.typeArgs.isEmpty && !f.axioms.isEmpty
+
 /-- The evaluator indexes an operator interpretation by its annotated type. Output
     type checking expands aliases, which can merge two distinct indices of an
     already-typed input. Ordinary frontend output already uses the expanded types. -/
@@ -239,11 +248,12 @@ def hasAliasOperatorInstance (p : Program) : Bool :=
   !aliases.isEmpty && !p.allExprs (!mentionsAlias ·)
 
 /-- Offer an authenticated client when splitting preserves the types used by its
-    recursive equations and existing operator interpretations. -/
+    recursive equations, polymorphic axioms and existing operator interpretations. -/
 def clientView (p : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.FactoryG.default) :
     Except String (Option Program) := do
   let view ← recoverClient p moreFns
-  return if hasPolymorphicRecursion p || hasAliasOperatorInstance p then none else view
+  return if hasPolymorphicRecursion p || hasPolymorphicAxiom p || hasAliasOperatorInstance p
+    then none else view
 
 /-- In the prescribed allocator, a call's full transition from `old h` to `(h,r)`
     is exactly its two postconditions. Keep this check tied to the generated code:

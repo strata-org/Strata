@@ -7,6 +7,7 @@ module
 
 public import Strata.Languages.Cortex.LangDef
 import all Strata.Languages.Cortex.Semantics
+import Std.Data.String.ToNat
 import all Strata.DL.Lambda.Factory
 import all Strata.DL.Lambda.IntBoolFactory
 import all Strata.DL.Lambda.LConstData
@@ -35,6 +36,8 @@ that interprets each tag by its name.
 - `tyCode_inj`, `arrayTagName_inj`, `elemsName_inj`: a type is read back from its code, and
   distinct element types have distinct array tag names and element field names.
 - `arrayTagName_ne_tagName`: the name of an array tag is no class's tag name.
+- `mangledName_array_inj`, `mangle_array_inj`: distinct array types have distinct names
+  (`mangledName`, `mangle`), and `mangle_eq_mangledName`: the two names agree.
 - `opInterp_boolNot`, `opInterp_boolOr`, `opInterp_boolImplies`: the model of a factory that has
   Core's function of the name interprets the Boolean operator as that function evaluates it (the
   laws `HeapApiModel.boolNot`, `boolOr`, `boolImplies`).
@@ -208,6 +211,138 @@ theorem elemsName_inj {t t' : LMonoTy} (h : elemsName t = elemsName t') : t = t'
     at hl
   exact (tyCode_inj (r := []) (r' := []) (by simpa using hl)).1
 
+/-- Names without `$`, each followed by `$` and a rest, are equal and so are the rests. -/
+private theorem dollar_split : ∀ {n m x y : List Char}, '$' ∉ n → '$' ∉ m →
+    n ++ '$' :: x = m ++ '$' :: y → n = m ∧ x = y
+  | [], [], _, _, _, _, h => by simpa using h
+  | [], _ :: _, _, _, h1, h2, h | _ :: _, [], _, _, h1, h2, h => by simp_all
+  | _ :: _, _ :: _, _, _, hn, hm, h => by
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, h⟩ := h
+    exact (dollar_split (by simp_all) (by simp_all) h).imp_left (congrArg _)
+
+/-- A plain name (`mangleAtom`) followed by a rest that does not start with `v` does not start
+with `bv`. -/
+private theorem atom_ne_bv {n : String} (hn : mangleAtom n) {x y : List Char}
+    (hx : x.head? ≠ some 'v') : n.toList ++ x ≠ 'b' :: 'v' :: y := by
+  simp only [mangleAtom, Bool.and_eq_true, Bool.not_eq_true'] at hn
+  match hl : n.toList, x with
+  | [], _ => simp_all
+  | [c], x => cases x <;> simp_all
+  | c :: d :: r, _ =>
+    intro h; simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, rfl, -⟩ := h; simp [hl, List.isPrefixOf] at hn
+
+/-- The name (`mangledName`) of a bit-vector type. -/
+private theorem mangledName_bitvec (k : Nat) :
+    (mangledName (.bitvec k)).toList = 'b' :: 'v' :: Nat.toDigits 10 k := by
+  simp [mangledName]; rfl
+
+/-- The name (`mangledName`) of a type constructor of one plain argument. -/
+private theorem mangledName_plain_cons {n : String} {a : LMonoTy} (ha : plainTy a) :
+    (mangledName (.tcons n [a])).toList = n.toList ++ '$' :: (mangledName a).toList := by
+  simp [mangledName, mangledNames, codedArray, ha]
+
+/-- The name of a plain type (`plainTy`) does not start with `$`. -/
+private theorem mangledName_plain_head : ∀ {t : LMonoTy}, plainTy t →
+    (mangledName t).toList.head? ≠ some '$'
+  | .bitvec _, _ => by simp [mangledName_bitvec]
+  | .tcons n [], h | .tcons n [a], h => by
+    simp only [plainTy, mangleAtom, Bool.and_eq_true, Bool.not_eq_true'] at h
+    first | rw [mangledName_plain_cons h.2] | simp only [mangledName]
+    match hl : n.toList with
+    | [] => simp_all
+    | c :: _ => rintro ⟨⟩; simp_all
+
+/-- Distinct plain types (`plainTy`) have distinct names (`mangledName`). -/
+private theorem mangledName_plain_inj : ∀ {t t' : LMonoTy}, plainTy t → plainTy t' →
+    (mangledName t).toList = (mangledName t').toList → t = t'
+  | .bitvec k, .bitvec l, _, _, h => by
+    simp only [mangledName_bitvec, List.cons.injEq, true_and] at h
+    exact congrArg _ (Nat.repr_injective (String.toList_inj.1 (by simp [Nat.toList_repr, h])))
+  | .tcons n [], .tcons m [], _, _, h => by simp_all [mangledName, String.toList_inj]
+  | .tcons n [a], .tcons m [b], ht, ht', h => by
+    simp only [plainTy, mangleAtom, Bool.and_eq_true, Bool.not_eq_true'] at ht ht'
+    rw [mangledName_plain_cons ht.2, mangledName_plain_cons ht'.2] at h
+    obtain ⟨h1, h2⟩ := dollar_split (by simpa using ht.1.1.2) (by simpa using ht'.1.1.2) h
+    rw [String.toList_inj.1 h1, mangledName_plain_inj ht.2 ht'.2 h2]
+  | .tcons n [], .tcons m [b], ht, ht', h | .tcons m [b], .tcons n [], ht', ht, h => by
+    simp only [plainTy, mangleAtom, Bool.and_eq_true, Bool.not_eq_true'] at ht ht'
+    rw [mangledName_plain_cons ht'.2] at h
+    simp only [mangledName] at h
+    have : '$' ∈ n.toList := by first | (rw [h]; simp) | (rw [← h]; simp)
+    simp_all
+  | .tcons n [], .bitvec k, ht, _, h | .bitvec k, .tcons n [], _, ht, h => by
+    simp only [plainTy] at ht
+    have hne := atom_ne_bv ht (x := []) (y := Nat.toDigits 10 k) (by simp)
+    simp only [mangledName_bitvec] at h
+    simp only [mangledName, List.append_nil] at h hne
+    exact (hne (by first | exact h | exact h.symm)).elim
+  | .tcons n [a], .bitvec k, ht, _, h | .bitvec k, .tcons n [a], _, ht, h => by
+    simp only [plainTy, Bool.and_eq_true] at ht
+    have hne := atom_ne_bv ht.1 (x := '$' :: (mangledName a).toList) (y := Nat.toDigits 10 k)
+      (by simp)
+    rw [mangledName_plain_cons ht.2, mangledName_bitvec] at h
+    exact (hne (by first | exact h | exact h.symm)).elim
+  | .ftvar _, _, h, _, _ | _, .ftvar _, _, h, _ | .tcons _ (_ :: _ :: _), _, h, _, _
+  | _, .tcons _ (_ :: _ :: _), _, h, _ => by simp [plainTy] at h
+
+/-- Distinct array types have distinct names (`mangledName`): the name of an array type of a
+plain element type (`plainTy`) is `Array$` followed by the element's name, which does not start
+with `$`, and that of any other array type is `Array$$` followed by its code (`tyCode`). -/
+theorem mangledName_array_inj {x y : LMonoTy}
+    (h : mangledName (.tcons "Array" [x]) = mangledName (.tcons "Array" [y])) : x = y := by
+  have hl := congrArg String.toList h
+  cases hx : plainTy x <;> cases hy : plainTy y
+  · simp only [mangledName, codedArray, hx, hy] at hl
+    have := (tyCode_inj (t := .tcons "Array" [x]) (t' := .tcons "Array" [y]) (r := []) (r' := [])
+      (by simpa using hl)).1
+    simpa using this
+  · have hd := mangledName_plain_head hy
+    rw [mangledName_plain_cons hy] at hl
+    simp only [mangledName, codedArray, BEq.rfl, hx, Bool.not_false, Bool.and_self, ↓reduceIte,
+      String.toList_append, String.reduceToList, String.toList_ofList, List.cons_append,
+      List.nil_append, List.cons.injEq, true_and] at hl
+    first | (rw [← hl] at hd; simp at hd) | (rw [hl] at hd; simp at hd)
+  · have hd := mangledName_plain_head hx
+    rw [mangledName_plain_cons hx] at hl
+    simp only [mangledName, codedArray, BEq.rfl, hy, Bool.not_false, Bool.and_self, ↓reduceIte,
+      String.toList_append, String.reduceToList, String.toList_ofList, List.cons_append,
+      List.nil_append, List.cons.injEq, true_and] at hl
+    first | (rw [← hl] at hd; simp at hd) | (rw [hl] at hd; simp at hd)
+  · rw [mangledName_plain_cons hx, mangledName_plain_cons hy] at hl
+    exact mangledName_plain_inj hx hy (by simpa using hl)
+
+/-- The intercalation of a nonempty list of names. -/
+private theorem intercalate_cons_eq (x : String) (xs : List String) :
+    String.intercalate "$" (x :: xs) = x ++ String.join (xs.map ("$" ++ ·)) := by
+  induction xs generalizing x with
+  | nil => simp [String.intercalate_singleton]
+  | cons y ys ih => rw [String.intercalate_cons_cons, ih]; simp [String.append_assoc]
+
+mutual
+/-- `mangle` is `mangledName`. -/
+theorem mangle_eq_mangledName : ∀ t : LMonoTy, mangle t = mangledName t
+  | .ftvar _ | .bitvec _ => rfl
+  | .tcons n [] => by simp [mangledName, mangle]
+  | .tcons n (x :: xs) => by
+    rw [mangledName, mangle.eq_2 _ _ (List.cons_ne_nil _ _), mangleList, intercalate_cons_eq,
+      ← mangle_eq_mangledName x, mangleList_eq xs]
+    simp [String.append_assoc]
+
+/-- `mangledNames` puts a `$` before each name `mangle` gives. -/
+private theorem mangleList_eq :
+    ∀ ts : List LMonoTy, String.join ((mangleList ts).map ("$" ++ ·)) = mangledNames ts
+  | [] => by simp [mangledNames, mangleList]
+  | t :: ts => by
+    rw [mangledNames, mangleList, ← mangle_eq_mangledName t, ← mangleList_eq ts]
+    simp [String.append_assoc]
+end
+
+/-- Distinct array types have distinct names (`mangle`, `mangledName_array_inj`). -/
+theorem mangle_array_inj {x y : LMonoTy}
+    (h : mangle (.tcons "Array" [x]) = mangle (.tcons "Array" [y])) : x = y :=
+  mangledName_array_inj (by rwa [mangle_eq_mangledName, mangle_eq_mangledName] at h)
 /-- The code of a type ends with `.` or `)`. -/
 private theorem tyCode_last (t : LMonoTy) :
     (tyCode t).getLast? = some '.' ∨ (tyCode t).getLast? = some ')' := by

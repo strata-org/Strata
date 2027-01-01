@@ -15,7 +15,7 @@ generic `Box`, so a `Box<int>` left in a binding made the re-resolution after
 `MonomorphizeComposites` report `'Box' is not defined` as an internal error.
 -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 composite Box<T> { var val: T }

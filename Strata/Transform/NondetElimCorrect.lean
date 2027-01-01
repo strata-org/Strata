@@ -1057,10 +1057,15 @@ private theorem cmd_emitted_neTraceRel {P : PureExpr} [HasFvar P] [HasFvars P]
   cases c with
   | init | set => exact .nil
   | assert label expr metadata =>
+      have hw : Event.WithWF (EventArg.ExtendsEnv (NdExtra gb))
+          (.assume ⟨fs, σs, label, expr, metadata⟩) (.assume ⟨ft, σt, label, expr, metadata⟩) :=
+        ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,
+          (fun x hx => hfv x (by simpa [Cmd.getVars] using hx)),
+          hsourceWF, htargetWF, hcongr⟩
       exact .cons
         ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,
           (fun x hx => hfv x (by simpa [Cmd.getVars] using hx)),
-          hsourceWF, htargetWF, hcongr⟩ .nil
+          hsourceWF, htargetWF, hcongr⟩ (.cons hw .nil)
   | check label expr metadata =>
       exact .cons
         ⟨⟨hfactory, hext, rfl, rfl, rfl⟩,

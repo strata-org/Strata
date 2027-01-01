@@ -717,6 +717,8 @@ def Core.unrollBoundedQuantifiersPipelinePhase : Core.PipelinePhase :=
     -- substituted for the bound variable, which cannot put an abstraction in an
     -- application's head; the fold builds applications of operators; and the per-instance
     -- reduction only contracts redexes.
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase rewrites the condition of each
+    -- assertion, keeping its kind.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -725,7 +727,7 @@ def Core.unrollBoundedQuantifiersPipelinePhase : Core.PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated, .noInits,
                          .noCFGCycles, .onlySmtStrings, .closedFunctionBodies,
                          .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     -- `closedFunctionBodies`, `groundFunctionBodies`, `typesWellKindedAtDeclared`,
     -- `opsCoreOrMonotyped` and `triggerOpsInTriggers`, which `stringsToSmt` requires after it,
     -- are declared, not proved, like every fact of this phase. Believed true: an instance is the

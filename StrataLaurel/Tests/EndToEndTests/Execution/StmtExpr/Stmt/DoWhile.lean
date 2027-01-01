@@ -111,6 +111,8 @@ procedure falsePostRejected()
   check x == 99
 //^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L10 error: assertion could not be proved
+// current cortex-verify: extra L10 error: assertion does not hold
 #end
 
 /-! ## `do-while` invariant / assertion failures
@@ -144,6 +146,8 @@ procedure runAll()
 {
     doWhileBadInitialInvariant()
 };
+// current cortex-interpret: missing L9 error: loop invariant 0 on entry does not hold
+// current cortex-interpret: extra L9 error: loop invariant does not hold
 #end
 
 /-! ### A later invariant fails while earlier ones hold -/
@@ -172,4 +176,6 @@ procedure runAll()
 {
     doWhileSecondInvFails()
 };
+// current cortex-interpret: missing L12 error: loop invariant 1 on entry does not hold
+// current cortex-interpret: extra L12 error: loop invariant does not hold
 #end

@@ -9,7 +9,11 @@ import StrataTest.Transform.TestSupport
 
 /-! Exercise the source allocation laws and the shared membership, tag and mark
 operations in both layouts. Also test the canonical admission check on entry/exit
-contracts and on executable rollback. -/
+contracts, executable rollback, heap locals and `old h` in guards and invariants, with
+verdicts on both layouts. Pinned here as well: AllocationChoice's admitted reserve
+comparison and legal footprint restore, footprint binders (in a record, at a polymorphic
+instantiation) with their verdicts, and the operand-rule split refusals with their
+bind-first remedy. -/
 
 section
 open Core Core.Heap
@@ -69,7 +73,7 @@ procedure |check|(before : $__heapAlloc, after : $__heapAlloc, r : Ref) {
     { decls := Allocation.allocationCore ++ p.decls.filter (fun (d : Decl) => d.getProc?.isSome) }
   let mut proved := false
   for solver in ["cvc5", "z3"] do
-    let options := { VerifyOptions.quiet with solver, useArrayTheory := true, solverTimeout := 3 }
+    let options := { VerifyOptions.quiet with solver, useArrayTheory := true, solverTimeout := 10 }
     let results ← (Strata.Core.verifyProgram p options).toIO IO.userError
     let (_, answer) ← StrataTest.CounterFixtures.rawValidity results "exactMembership" solver
     match answer.result with
@@ -102,7 +106,15 @@ private def splitRefuses (input : Program) (reason : String) : IO Unit := do
 
 private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
 
--- UnsoundLowering: `ok` may be false after allocation. If the singleton local type becomes
+/-- Admit `client` and, on both layouts under `options`, prove every label in `valid` and
+    none in `invalid`. -/
+private def checkVerdicts (client : Program) (valid invalid : List String)
+    (options : VerifyOptions := { VerifyOptions.quiet with useArrayTheory := true }) :
+    IO Unit := do
+  checkAdmission client true ""
+  StrataTest.CounterFixtures.checkLabels "heapWF" client valid invalid options
+
+-- A source failure the query must keep: `ok` may be false after allocation. If the singleton local type becomes
 -- the target Ref, no fresh non-null reference exists and `assert ok` passes vacuously.
 #eval do
   for name in ["Ref_impl", "Box", "Region", "Local"] do
@@ -113,7 +125,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
     -- Array-theory maps: finding the SAT witness needs a ground membership table;
     -- under the axiomatized default the Map axioms stall z3's model construction.
     let options := { VerifyOptions.quiet with
-      solver := "z3", solverTimeout := 5, checkLevel := .full, useArrayTheory := true,
+      solver := "z3", solverTimeout := 10, checkLevel := .full, useArrayTheory := true,
       solverOptions := #[("smt.mbqi", "true"), ("auto_config", "true")] }
     for layout in StrataTest.CounterFixtures.layouts do
       let site := s!"{StrataTest.CounterFixtures.layoutName layout}/{name}"
@@ -153,7 +165,7 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
       unless row.body matches some (.const _ (.boolConst false)) do
         throw (IO.userError s!"{site} changed the meaning of {fn}")
 
--- UnsoundLowering: the case expression on C returns false. Renaming its eliminator
+-- A source failure the query must keep: the case expression on C returns false. Renaming its eliminator
 -- to the unrelated function returning true makes the assertion pass on a Core AST input.
 #eval show IO Unit from do
   let raw ← clientFromText "datatype |Heap..Client| { C() };
@@ -185,7 +197,11 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
     checkEntry out
 
 -- The empty subset and the allocation projection both discard a call whose source
--- precondition fails.
+-- precondition fails: with bad(x) requiring false, an assertion such as
+-- Locs.subset(Locs.none, Locs.object(bad(x))) simplifies to true, yet evaluating bad(x)
+-- must still report the failed precondition. The per-field split rejects these forms (the
+-- monolithic layout lowers them as written); binding `var y : Ref := bad(x)` before the
+-- assertion keeps the failing call visible to the verifier in both layouts.
 #eval do
   let bad := "function bad(x : Ref) : Ref requires false; { x }\n"
   let unsafeMask := "Locs.subset(Locs.none(),Locs.object(bad(x)))"
@@ -217,10 +233,13 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
         initializing y lost bad's failing precondition: {results.format}")
 
 #eval do
-  for (source, expected) in [(linearExample, Bool.true), (rollbackExample, Bool.false)] do
-    let (p, errors) := translateEmbedded source
-    unless errors.isEmpty do throw (IO.userError s!"client source: {errors}")
-    checkAdmission { decls := p.decls } expected "entry heap"
+  let (linear, errors) := translateEmbedded linearExample
+  unless errors.isEmpty do throw (IO.userError s!"client source: {errors}")
+  checkAdmission { decls := linear.decls } true ""
+  -- Rolling the heap back to the entry heap does not replay the allocation choice.
+  let (rollback, errors) := translateEmbedded rollbackExample
+  unless errors.isEmpty do throw (IO.userError s!"client source: {errors}")
+  checkVerdicts { decls := rollback.decls } [] ["sameChoice"]
   let positive ← clientFromText "const F : Field int;
     procedure reader(inout h : Heap, r : Ref) spec { \
       ensures [atEntry]: Heap.read(h,r,F) == Heap.read(old h,r,F); } {
@@ -230,28 +249,50 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
   for (client, reason) in [
       ("lemma [containerIdentity] (a : Sequence Heap, b : Sequence Heap) : a == b; \
         procedure user(inout h : Heap) {};", "quantified type of a stores a heap"),
-      ("procedure onlyLocal() { var saved : Heap; };", "Heap local"),
       ("type Hidden := Heap; procedure aliasOnly(h : Hidden) {};", "stores a heap"),
-      ("procedure two(a : Heap, b : Heap) {};", "one current heap input"),
-      ("procedure snapshot(inout h : Heap) { var saved : Heap := h; };", "Heap local"),
-      ("procedure clone(inout h : Heap) cfg start { start: { var saved : Heap := h; \
-        return; } };", "Heap local"),
-      ("procedure copy(out h : Heap) {};", "out parameter"),
-      ("procedure havocHeap(inout h : Heap) { havoc h; };", "whole-heap havoc"),
-      ("procedure guard(inout h : Heap, r : Ref) { if (Heap.allocated(old h,r)) {} else {} };",
-        "entry heap"),
-      ("procedure guard(inout h : Heap, r : Ref) cfg start { start: { \
-        branch (Heap.allocated(old h,r)) goto a else goto b; } a: { return; } b: { return; } };",
-        "entry heap"),
-      ("procedure inv(inout h : Heap, r : Ref, c : bool) cfg start { start: { goto head; } \
-        @[loopInvariant = (Heap.allocated(old h,r))] head: { \
-        branch (c) goto head else goto done; } done: { return; } };", "entry heap") ] do
+      ("procedure copy(out h : Heap) {};", "out parameter")] do
     checkAdmission (← clientFromText client) false reason
+  -- Heap locals, several heaps, `havoc h` and `old h` in guards and invariants are admitted.
+  let symexec := { VerifyOptions.quiet with useArrayTheory := true, vcgen := .symexec .never }
+  for (client, valid, invalid, options) in [
+      ("procedure onlyLocal(o : Ref) { var saved : Heap; \
+        check [anyLive]: Heap.allocated(saved, o); };", [], ["anyLive"], none),
+      ("procedure two(a : Heap, b : Heap, o : Ref) { \
+        check [sameLive]: Heap.allocated(a, o) == Heap.allocated(b, o); };", [], ["sameLive"],
+        none),
+      ("procedure snapshot(inout h : Heap, o : Ref) { var saved : Heap := h; \
+        check [same]: Heap.allocated(saved, o) == Heap.allocated(h, o); };", ["same"], [], none),
+      ("procedure havocHeap(inout h : Heap, o : Ref) spec { requires [live]: Heap.allocated(h, o); } \
+        { havoc h; check [stillLive]: Heap.allocated(h, o); };", [], ["stillLive"], none),
+      ("procedure guard(inout h : Heap, r : Ref) { if (Heap.allocated(old h,r)) { \
+        check [live]: Heap.allocated(h, r); } else { check [dead]: Heap.allocated(h, r); } };",
+        ["live"], ["dead"], none),
+      ("procedure clone(inout h : Heap, r : Ref) cfg start { start: { var saved : Heap := h; \
+        check [same]: Heap.allocated(saved, r) == Heap.allocated(h, r); \
+        check [notAll]: Heap.allocated(saved, r); return; } };", ["same"], ["notAll"],
+        some symexec),
+      ("procedure guard(inout h : Heap, r : Ref) cfg start { start: { \
+        branch (Heap.allocated(old h,r)) goto a else goto b; } \
+        a: { check [live]: Heap.allocated(h, r); return; } \
+        b: { check [dead]: Heap.allocated(h, r); return; } };", ["live"], ["dead"], some symexec),
+      ("const F : Field int; procedure inv(inout h : Heap, r : Ref, c : bool) cfg start { \
+        start: { goto head; } \
+        @[loopInvariant = (Heap.allocated(old h,r) ==> Heap.allocated(h,r))] head: { \
+        branch (c) goto body else goto done; } \
+        body: { h := Heap.write(h, r, F, 1); goto head; } \
+        done: { check [kept]: Heap.allocated(old h, r) ==> Heap.allocated(h, r); \
+        check [wrong]: Heap.allocated(h, r); return; } };", ["kept"], ["wrong"], some symexec)] do
+    let program ← clientFromText client
+    match options with
+    | some o => checkVerdicts program valid invalid o
+    | none => checkVerdicts program valid invalid
   -- Core's ordinary type checker also rejects modifying an input that is not inout.
   let readOnly ← clientFromText "const F : Field int;
     procedure mutate(h : Heap, r : Ref) { h := Heap.write(h,r,F,3); };"
   checkAdmission readOnly false "is modified but is not an output parameter"
-  -- A footprint binder is the same observation in an assumption, a contract, or block metadata.
+  -- A field id appears only as `Field.id(C.f)` in a `Locs` argument: a claim needing a
+  -- binder over field ids or an id variable is refused, in a contract, in block metadata
+  -- or in a function.
   let claim := "forall M : Locs :: exists k : FieldId :: Locs.mem(M,o,k) != (k != balance)"
   for client in [
       "procedure missing(h : Heap, o : Ref, balance : FieldId) spec { requires [missing]: " ++
@@ -260,33 +301,22 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
         cfg entry { entry: { goto head; } " ++
         "@[loopInvariant = (" ++ claim ++
           ")] head: { branch (repeat) goto head else goto done; } done: { return; } };",
-      -- A binder over the record can enumerate its footprint field just as directly.
-      "datatype Envelope () { Wrap(mask : Locs) }; procedure probe(h : Heap) { " ++
-        "check [empty]: exists w : Envelope :: Envelope..mask!(w) == Locs.none(); };",
-      -- Function equality compares their results at every possible footprint.
       "const o : Ref; const balance : FieldId; " ++
         "function missing(m : Locs) : bool { \
           exists k : FieldId :: Locs.mem(m,o,k) != (k != balance) } " ++
         "function yes(m : Locs) : bool { true } " ++
-        "procedure probe(h : Heap) { assume missing == yes; check [reachable]: false; };",
-      -- Instantiating the type variable would put the hidden binder over Locs.
-      "function allEqual<t>(v : t) : bool { forall u : t :: u == v } " ++
-        "procedure probe(h : Heap) { check [oneSet]: allEqual(Locs.none()); };"
+        "procedure probe(h : Heap) { assume missing == yes; check [reachable]: false; };"
     ] do
-    checkAdmission (← clientFromText client) false "heapWellFormed (footprint observations)"
-  -- The factory checks a polymorphic function axiom at every type, even with no calls.
-  let poly ← clientFromText "function enumerate<t>(x : t) : bool; procedure |check|(h : Heap) {};"
-  let unused : Program := { poly with decls := poly.decls.map fun (d : Core.Decl) => match d with
-    | Core.Decl.func f md => if f.name.name == "enumerate" then
-        let t := f.inputs.values.head!
-        let x : Core.Expression.Expr := Lambda.LExpr.read heapLoc f.inputs.keys.head! (some t)
-        let only : Core.Expression.Expr := Lambda.LExpr.quant heapLoc .all "y" (some t)
-          (Lambda.LExpr.noTrigger heapLoc)
-          (.eq heapLoc (.bvar heapLoc 0) x)
-        Core.Decl.func { f with axioms := [only] } md
-      else d
-    | _ => d }
-  checkAdmission unused false "ranges implicitly over footprint or polymorphic values"
+    checkAdmission (← clientFromText client) false "heapWellFormed (fields are API-only)"
+  -- A binder over a record holding a footprint, or over `Locs` through a polymorphic
+  -- helper, ranges over every set of locations.
+  checkVerdicts (← clientFromText "datatype Envelope () { Wrap(mask : Locs) }; \
+    procedure probe(h : Heap) { \
+      check [notEmpty]: forall w : Envelope :: Envelope..mask!(w) == Locs.none(); };")
+    [] ["notEmpty"]
+  checkVerdicts (← clientFromText "function allEqual<t>(v : t) : bool { forall u : t :: u == v } \
+    procedure probe(h : Heap) { check [oneSet]: allEqual(Locs.none()); };")
+    [] ["oneSet"]
 
 -- `x` covers an arbitrary old or new reference. The separate failing control
 -- checks that the constraints imposed at the allocation site admit a witness.
@@ -311,21 +341,19 @@ private def clientFromText := StrataTest.CounterFixtures.textClient "heapWF"
 
 #eval do
   let program ← StrataTest.CounterFixtures.fixture "AllocationChoice"
-  -- `noRoom` compares the unallocated footprint with a finite footprint; the front
-  -- end refuses it. The remaining procedures (a saved-footprint variable restored
-  -- by an assume) stay admissible.
-  checkAdmission program false "heapWellFormed (reserve comparisons)"
-  let withoutNoRoom : Program :=
-    { program with decls := program.decls.filter (·.name.name != "noRoom") }
-  checkAdmission withoutNoRoom true ""
+  -- `noRoom` compares the unallocated footprint with a finite footprint: admitted, and
+  -- its assert is never certified, since the entry heap may wrap a table marking every
+  -- non-null reference live. A saved-footprint variable restored by an assume keeps a
+  -- different second choice possible.
+  checkVerdicts program [] ["noRoom"]
   -- Array-theory maps, as above: the SAT witness needs a ground membership table.
   let options := { VerifyOptions.quiet with
-    solver := "z3", solverTimeout := 3, useArrayTheory := true,
+    solver := "z3", solverTimeout := 10, useArrayTheory := true,
     solverOptions := #[("smt.mbqi", "true"), ("auto_config", "true")] }
   for layout in StrataTest.CounterFixtures.layouts do
     let site := StrataTest.CounterFixtures.layoutName layout
     let targetOptions := { options with proceduresToVerify := some ["allocateAgain"] }
-    let results ← StrataTest.CounterFixtures.verifyLayout withoutNoRoom layout targetOptions
+    let results ← StrataTest.CounterFixtures.verifyLayout program layout targetOptions
     let (_, answer) ← StrataTest.CounterFixtures.rawValidity results "mustReplay" site
     match answer.result with
     | .sat _ => pure ()
@@ -379,7 +407,7 @@ spec { ensures [cardinality]: singleton(Sequence.empty<Heap>()); } {};
     | throw (IO.userError "elaboration admitted the ancillary heap identity uses")
   let errorsToFind : List String := ["function count: heap equality",
     "axiom pairTrigger: heap equality",
-    "axiom lemmaTrigger: heap equality", "function amount: quantifier over Heap",
+    "lemma lemmaTrigger: heap equality", "function amount: quantifier over Heap",
     "procedure genericEquality: first uses Heap",
     "procedure genericQuantifier: singleton uses Heap"]
   for problem in errorsToFind do

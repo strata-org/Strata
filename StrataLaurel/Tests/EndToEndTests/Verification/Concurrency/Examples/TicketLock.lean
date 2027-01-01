@@ -36,7 +36,7 @@ import StrataLaurel.Tests.EndToEndTests.Verification.Concurrency.CoroutineTest
 
 open StrataTest.Util StrataTest.Util.Concurrency
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

@@ -15,7 +15,8 @@ assertion it was found for.
 
 - A map whose default, keys or values are datatype values, such as a heap in the shape of Laurel's
   (`MkHeap(data : Map int (Map Field Box), next : int)`), reads back from the solver's array term
-  (array theory) as a map literal with datatype entries, which the replay reads with `select`.
+  (array theory) as a map literal with datatype entries, which the replay reads with `select`,
+  also after `update`s at constructor keys.
 - A heap or map input that a dead definition reads is not in the solver's model; the replay of
   the dead-definition phase's input reads it, so it gets a default value (`defaultValueIn`): a
   constant map literal, whose default for a heap is a datatype value. -/
@@ -41,6 +42,21 @@ program Core;
 datatype Field { F1(), F2() };
 procedure fieldVal(m : Map Field int) {
   check [fieldValBad]: m[F1()] != 2;
+};
+#end
+
+/-- Failures reached on maps keyed by the datatype `Field` and updated at constructor keys: the
+    replay reads `select` on `update`s, whose key comparisons are between constructor
+    applications (`decideChain`). -/
+private def fieldUpdate :=
+#strata
+program Core;
+datatype Field { F1(), F2() };
+procedure fieldUpd(m : Map Field int) {
+  check [fieldUpdBad]: m[F1() := 1][F2()] != 3;
+};
+procedure fieldUpdSame(m : Map Field int) {
+  check [fieldUpdSameBad]: m[F1() := 1][F2() := 2][F1()] != 1;
 };
 #end
 
@@ -103,6 +119,13 @@ Core.VCGenMode.wp: [fieldValBad ❌ fail]
 -/
 #guard_msgs in
 #eval gatingVerdicts fieldMap (arrays := true)
+
+/--
+info: Core.VCGenMode.symbolic: [fieldUpdBad ❌ fail, fieldUpdSameBad ❌ fail]
+Core.VCGenMode.wp: [fieldUpdBad ❌ fail, fieldUpdSameBad ❌ fail]
+-/
+#guard_msgs in
+#eval gatingVerdicts fieldUpdate (arrays := true)
 
 /--
 info: Core.VCGenMode.symbolic: [cellBad ❌ fail]

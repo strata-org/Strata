@@ -29,6 +29,7 @@ procedure stillOpen() opaque {
   both(two(), three())
 //     ^^^^^ error: cannot infer type argument 'U' of 'two': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L6 error: cannot infer type argument 'U' of 'two': annotate the variable or output it is assigned to with a concrete type
 #end
 
 /-! ## An `if` branch's open type argument takes the other branch's type
@@ -44,6 +45,7 @@ procedure ifJoin(c: bool) opaque {
   both(if c then mk() else true, 3)
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'both': 'bool' and 'int' disagree
 };
+// current cortex-resolve: missing L5 error: cannot infer type argument 'T' of 'both': 'bool' and 'int' disagree
 #end
 
 /-! ## A synthesized argument is checked once the call is solved, on every call path
@@ -68,6 +70,10 @@ procedure wrongShape(h: Holder) opaque {
   h#takeSet(5)
 //          ^ error: cannot pass 'int' as the 'Set<U>' parameter of 'takeSet'
 };
+// current cortex-resolve: missing L9 error: cannot pass 'int' as the 'Set<int>' parameter of 'MkBag'
+// current cortex-resolve: missing L11 error: cannot pass 'int' as the 'Set<U>' parameter of 'takeSet'
+// current cortex-resolve: missing L13 error: cannot pass 'int' as the 'Set<U>' parameter of 'takeSet'
+// current cortex-resolve: extra L1 error: procedure wrongShape: Impossible to unify (arrow (Set $__ty#) (Bag $__ty#)) with (arrow int $__ty#). First mismatch: (Set $__ty#) with int.
 #end
 
 /-! ## Outside a procedure too
@@ -82,6 +88,8 @@ procedure zero<T>() returns (r: int) opaque;
 var g: int := zero()
 //            ^^^^^^ error: cannot infer type argument 'T' of 'zero': the expected type does not determine it either; annotate with a concrete instantiation
 procedure p() opaque { };
+// current cortex-resolve: missing L3 error: cannot infer type argument 'T' of 'zero': the expected type does not determine it either; annotate with a concrete instantiation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type
 #end
 
 /-! ## Each open type argument is reported by the call that introduced it, once
@@ -105,6 +113,12 @@ procedure owners() opaque {
   check Non() == <?>
 //      ^^^^^ error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L7 error: cannot infer type argument 'T' of 'zero': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: missing L9 error: Resolution failed: 'nope' is not defined
+// current cortex-resolve: missing L11 error: cannot infer type argument 'T' of 'Opt': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L1 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L11 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L11 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## Beside a hole, an open type argument is reported
@@ -124,6 +138,11 @@ procedure p() opaque {
 //             ^^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'zero2': annotate the variable or output it is assigned to with a concrete type
   var b := same(zero2(<?>, 1), 5)
 };
+// current cortex-resolve: missing L6 error: cannot infer type argument 'T' of 'zero2': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L8 strata-bug: cannot translate Unknown type to Core
 #end
 
 #eval testLaurelResolution <|
@@ -136,6 +155,9 @@ procedure p() opaque {
   var y := idp(k4(<?>, 1))
 //             ^^^^^^^^^^ error: cannot infer type argument 'T' of 'k4': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L6 error: cannot infer type argument 'T' of 'k4': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## A call at a non-generic datatype's destructor receiver is solved at that datatype -/
@@ -158,6 +180,7 @@ program Laurel;
 procedure f<T>(x: T, y: int) opaque;
 procedure f<T>(x: T, y: bool) opaque;
 procedure p() opaque { f(5, 1); f(5, true) };
+// current cortex-resolve: extra L1 error: procedure p: expression true has type bool, expected int: Impossible to unify int with bool.
 #end
 
 /-! ## A datatype destructor is a generic call like any other
@@ -177,6 +200,8 @@ procedure destructors(rk: Rock) opaque {
   var y: int := Opt..v!(mk());
   var z: bool := Opt..v!(Som(true))
 };
+// current cortex-resolve: missing L6 error: cannot pass 'Rock' as the 'Opt<int>' parameter of 'Opt..v!'
+// current cortex-resolve: extra L1 error: procedure destructors: Impossible to unify (arrow (Opt $__ty#) $__ty#) with (arrow $AnyComposite $__ty#). First mismatch: (Opt $__ty#) with $AnyComposite.
 #end
 
 /-! ## Under a type constructor the expected type is evidence, not only a bound
@@ -214,6 +239,11 @@ procedure p() opaque {
   var v: bool := needsBoth(1)
 //               ^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'needsBoth': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-resolve: missing L7 error: cannot infer type argument 'T' of 'needsBoth': the expected type does not determine it either; annotate with a concrete instantiation
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ## An expected type that contradicts an argument is reported once, as the mismatch
@@ -232,6 +262,7 @@ procedure p(dog: Dog, cat: Cat) opaque {
   var x: Pair<Animal, bool> := f(dog, cat, 1)
 //                             ^^^^^^^^^^^^^^ error: expected 'Pair<Animal, bool>', got 'Pair<Animal, int>'
 };
+// current cortex-resolve: missing L8 error: expected 'Pair<Animal, bool>', got 'Pair<Animal, int>'
 #end
 
 /-! ## A gradual expected type settles no conflict
@@ -255,6 +286,25 @@ procedure pa(h: Holder<Box<int>>, bb: Box<bool>) opaque {
   var c: Array<Box> := putA(h, bb)
 //                     ^^^^^^^^^^^ error: cannot infer type argument 'T' of 'putA': 'Box<int>' and 'Box<bool>' disagree
 };
+// current cortex-resolve: missing L7 error: cannot infer type argument 'T' of 'put': 'Box<int>' and 'Box<bool>' disagree
+// current cortex-resolve: missing L12 error: cannot infer type argument 'T' of 'putA': 'Box<int>' and 'Box<bool>' disagree
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L11 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L6 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
+// current cortex-resolve: extra L11 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An argument's implicit cast types the inference
@@ -282,6 +332,15 @@ procedure q(b: Box<Dog>, c: Cat) opaque {
   var r: int := b#put(c)
 //                    ^ error: cannot pass 'Cat' as the 'NullableRef<Dog>' parameter of 'put'
 };
+// current cortex-resolve: missing L11 error: cannot infer type argument 'V' of 'm': 'Dog' and 'Cat' disagree
+// current cortex-resolve: missing L15 error: cannot pass 'Cat' as the 'NullableRef<Dog>' parameter of 'put'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L7 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L14 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## An earlier error's `Unknown` expected type is not reported against
@@ -301,6 +360,9 @@ procedure p() opaque {
   x := two(1, 2)
 //     ^^^^^^^^^ error: cannot infer type argument 'U' of 'two': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-resolve: missing L5 error: Resolution failed: 'Undeclared' is not defined
+// current cortex-resolve: missing L8 error: cannot infer type argument 'U' of 'two': the expected type does not determine it either; annotate with a concrete instantiation
+// current cortex-resolve: extra L5 strata-bug: cannot translate Unknown type to Core
 #end
 
 #eval testLaurelResolution <|
@@ -312,6 +374,10 @@ procedure p() opaque {
   x := mk(0)
 //     ^^^^^ error: cannot infer type argument 'T' of 'mk': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-resolve: missing L5 error: cannot infer type argument 'T' of 'mk': the expected type does not determine it either; annotate with a concrete instantiation
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## A declared type variable matches only itself through an ancestor
@@ -325,4 +391,10 @@ composite Base<T> { var v: T }
 composite Sub<U> extends Base<U> { }
 procedure g<U>(s: Sub<int>) opaque { var b: Base<U> := s };
 //                                                     ^ error: expected 'Base<U>', got 'Sub<int>'
+// current cortex-resolve: missing L4 error: expected 'Base<U>', got 'Sub<int>'
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L4 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end

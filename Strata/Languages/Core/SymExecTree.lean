@@ -11,7 +11,9 @@ public import Strata.DL.Imperative.PassiveVCGen
 /-! # The path tree as an obligation program
 
 `Result.treeStmts` writes a run's path tree as one statement list of `assume`s, `check`s,
-`cover`s and nested `if *`s, from which obligation extraction recovers each obligation.
+`cover`s and nested `if *`s, from which obligation extraction recovers each obligation. A fork
+whose branches merged is written as its branches with the merged continuation as one more
+alternative (`forkAlts`).
 -/
 
 namespace Core.SymExec
@@ -60,14 +62,24 @@ def OblKind.checkCmd : OblKind → String → Expression.Expr → MetaData Expre
 def checkStmt (o : Obl) : Statement :=
   .cmd (.cmd (o.kind.checkCmd o.label o.cond (checkMd o)))
 
+/-- A fork's statements: its branches, and, if they merged, the merged continuation as one more
+    alternative, `if * { <branches> } else { <continuation> }`. The continuation's obligations
+    are those of every path through the fork, so no branch's assumptions precede them. -/
+def forkAlts (branches : List Statement) : Option (List Statement) → List Statement
+  | some cont => [.ite .nondet branches cont #[]]
+  | none => branches
+
 /-- The statements of node `i` and its subtree, given that the oldest `k` entries of its path
     condition and the oldest `kd` of its definitions are already written on the way to it: each
-    obligation preceded by the `assume`s and `init`s added since the previous one (`newEntries`), then the children as `if *` branches, each starting with the
-    `assume`s up to its own start (the fork's condition). An assumption is written once, on the
-    tree edge where it is introduced; obligation extraction scopes each branch's assumptions
-    to that branch, so it recovers each obligation with its own path condition. `fuel` bounds the
-    depth of the recursion; at `0` the subtree becomes a failing check
-    (`<symexec_tree_depth>`), so it is never reported verified. -/
+    obligation preceded by the `assume`s and `init`s added since the previous one
+    (`newEntries`), then the children as `if *` branches, each starting with the `assume`s up to
+    its own start (the fork's condition). If the branches merged (`Node.cont`), the fork is
+    written `if * { <branches> } else { <continuation> }` (`forkAlts`): the continuation starts
+    with the merged path condition and definitions, so it re-declares everything since the fork.
+    An assumption is written once, on the tree edge where it is introduced; obligation
+    extraction scopes each branch's assumptions to that branch, so it recovers each obligation
+    with its own path condition. `fuel` bounds the depth of the recursion; at `0` the subtree
+    becomes a failing check (`<symexec_tree_depth>`), so it is never reported verified. -/
 def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k kd : Nat) : List Statement :=
   match fuel, r.nodes[i]? with
   | _, none => []
@@ -85,14 +97,10 @@ def nodeStmts (r : Result) (children : Array (List Nat)) (fuel i k kd : Nat) : L
     let forkStmts := match (children[i]?.getD []).reverse with
       | [] => []
       | j :: js => js.foldl (fun acc j' => [.ite .nondet (branch j') acc #[]]) (branch j)
-    -- The merged continuation, if the branches merged: after the `if *`, under the shared prefix
-    -- plus the merged entries.
-    let contStmts := match n.cont >>= (r.nodes[·]?) with
-      | some c =>
-        newEntries c.startPc k c.startDefs kd ++
-          nodeStmts r children fuel (n.cont.getD 0) c.startPc.length c.startDefs.length
-      | none => []
-    stmts ++ forkStmts ++ contStmts
+    let contStmts := n.cont.bind fun j => (r.nodes[j]?).map fun c =>
+      newEntries c.startPc k c.startDefs kd ++
+        nodeStmts r children fuel j c.startPc.length c.startDefs.length
+    stmts ++ forkAlts forkStmts contStmts
 
 /-- The path tree as one statement list in obligation form (`assume`, `check`, `cover`,
     nested `if *`). Unreached checks (`Result.unreached`) are not included. -/

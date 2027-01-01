@@ -27,7 +27,8 @@ def binary (name op : String) : Wire.Procedure :=
     [blk "b0" [.set "r" (some (.op op [v "a", v "b"])) (at_ 90)] (.finish (at_ 91))]
 
 def throwProc : Wire.Procedure :=
-  proc "fail" [] [("r", int)] [blk "b0" [.init "x" (.named "Exn") none (at_ 80), .new "x" "Exn" (at_ 81),
+  proc "fail" [] [("r", int)] (throwsInferred := true)
+    [blk "b0" [.init "x" (.named "Exn") none (at_ 80), .new "x" "Exn" (at_ 81),
     .throw (v "x") none (at_ 82)] (.finish (at_ 83))]
 
 /-- `a + b * 2` in the shape a stack-machine frontend emits: every push and
@@ -220,7 +221,7 @@ b0:
   proc "tidy" [("a", int)] [("r", int)] [blk "b0" [.set "r" (some (v "a")) (at_ 1)] (.finish (at_ 2))]]
 
 def rethrow : Wire.Procedure :=
-  proc "rethrow" [] [("r", int)]
+  proc "rethrow" [] [("r", int)] (throwsInferred := true)
     [blk "b0" [.init "e" (.named "Exn") none (at_ 60)] (.goto "b1" (at_ 61)),
      blk "b1" [.call ["r"] "fail" [] (at_ 62)] (.finish (at_ 63)),
      blk "h" [.throw (v "e") none (at_ 64)] (.finish (at_ 65))]
@@ -238,7 +239,7 @@ callsRethrow: call does not throw an uncaught 'Exn' fails  @71; returns r = 0
     [blk "b0" [.call ["r"] "rethrow" [] (at_ 71)] (.finish (at_ 72))]]
 
 def fAB : Wire.Procedure :=
-  proc "fAB" [("c", .bool)] [("r", int)]
+  proc "fAB" [("c", .bool)] [("r", int)] (throwsInferred := true)
     [blk "b0" [] (.condGoto (v "c") "bA" "bB" (at_ 20)),
      blk "bA" [.init "a" (.named "A") none (at_ 21), .new "a" "A" (at_ 22), .throw (v "a") none (at_ 23)]
        (.finish (at_ 24)),
@@ -246,7 +247,7 @@ def fAB : Wire.Procedure :=
        (.finish (at_ 28))]
 
 def gCatchA : Wire.Procedure :=
-  proc "gCatchA" [("c", .bool)] [("r", int)]
+  proc "gCatchA" [("c", .bool)] [("r", int)] (throwsInferred := true)
     [blk "b0" [.init "e" (.named "A") none (at_ 30)] (.goto "b1" (at_ 30)),
      blk "b1" [.call ["r"] "fAB" [v "c"] (at_ 31)] (.finish (at_ 32)),
      blk "h" [] (.finish (at_ 33))]
@@ -273,19 +274,19 @@ mainCatchB: assertion fails  @44; returns r = 0
     constrained := [], procedures := [fAB, gCatchA, mainCatchB] }
 
 def fB2 : Wire.Procedure :=
-  proc "fB2" [] [("r", int)]
+  proc "fB2" [] [("r", int)] (throwsInferred := true)
     [blk "b0" [.init "b" (.named "B") none (at_ 100), .new "b" "B" (at_ 101), .throw (v "b") none (at_ 102)]
        (.finish (at_ 103))]
 
 def fAB2 : Wire.Procedure :=
-  proc "fAB2" [("c", .bool)] [("r", int)]
+  proc "fAB2" [("c", .bool)] [("r", int)] (throwsInferred := true)
     [blk "b0" [] (.condGoto (v "c") "bA" "bB" (at_ 110)),
      blk "bA" [.init "a" (.named "A") none (at_ 111), .new "a" "A" (at_ 112), .throw (v "a") none (at_ 113)]
        (.finish (at_ 114)),
      blk "bB" [.call ["r"] "fB2" [] (at_ 115)] (.finish (at_ 116))]
 
 def gCatchA2 : Wire.Procedure :=
-  proc "gCatchA2" [("c", .bool)] [("r", int)]
+  proc "gCatchA2" [("c", .bool)] [("r", int)] (throwsInferred := true)
     [blk "b0" [.init "e" (.named "A") none (at_ 120)] (.goto "b1" (at_ 120)),
      blk "b1" [.call ["r"] "fAB2" [v "c"] (at_ 121)] (.finish (at_ 122)),
      blk "h" [] (.finish (at_ 123))]
@@ -316,7 +317,7 @@ def quiet : Wire.Procedure :=
     [blk "b0" [.set "r" (some (.int 1)) (at_ 140)] (.finish (at_ 141))]
 
 def twoHandlers : Wire.Procedure :=
-  proc "twoHandlers" [] [("r", int)]
+  proc "twoHandlers" [] [("r", int)] (throwsInferred := true)
     [blk "b0" [.init "e" (.named "Exn") none (at_ 142)] (.goto "b1" (at_ 143)),
      blk "b1" [.call ["r"] "quiet" [] (at_ 144)] (.goto "b2" (at_ 145)),
      blk "b2" [.call ["r"] "fail" [] (at_ 146)] (.finish (at_ 147)),

@@ -1,4 +1,9 @@
 program Core;
+
+// Checked read/write wrappers guarded by allocation preconditions: load, update and roundTrip
+// are pinned to verify on both layouts, and readDead/writeDead through Ref.null pin a
+// counterexample on the call-eliminated precondition asserts (HeapSolverPortfolio.lean).
+
 const f : Field int;
 
 procedure load(h : Heap, o : Ref, out v : int)

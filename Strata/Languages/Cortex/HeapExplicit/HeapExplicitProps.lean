@@ -1850,7 +1850,8 @@ theorem evalCmdE_offHeap {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expressi
         offHeap_bind hσ hsome hrest, keep _ hx _, .nil⟩
   | eval_assert =>
     exact ⟨σ', _, .eval_assert, hσ, fun _ _ => rfl,
-      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩
+        (.cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil)⟩
   | eval_check =>
     exact ⟨σ', _, .eval_check, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_offHeap hc hσ)⟩ .nil⟩
@@ -1947,7 +1948,8 @@ theorem evalCmdE_heapOK {f : Fac} {σ σ' σ₁ : Store} {c : Cmd Core.Expressio
         heapAgree_bind hx hσ hsome hrest, keep _ hx _, .nil⟩
   | eval_assert =>
     exact ⟨σ', _, .eval_assert, hσ, fun _ _ => rfl,
-      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩
+      .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩
+        (.cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil)⟩
   | eval_check =>
     exact ⟨σ', _, .eval_check, hσ, fun _ _ => rfl,
       .cons ⟨rfl, rfl, trivial, rfl, rfl, (eval_heapOK hc hσ)⟩ .nil⟩

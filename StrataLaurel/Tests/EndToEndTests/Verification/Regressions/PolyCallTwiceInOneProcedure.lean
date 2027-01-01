@@ -105,4 +105,5 @@ procedure twoInstantiationsInConditionalBranchesFalseTwin(k: int) opaque {
   check b && i != i
 //^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'idp' in a contract has no pure form: its body is not a single returned expression]
 #end

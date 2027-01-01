@@ -61,4 +61,6 @@ procedure inferredCannotJoin(c: bool) opaque {
   var y := if c then new Left else new Right
 //         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: 'if' branches have incompatible types 'Left' and 'Right'
 };
+// current cortex-resolve: missing L6 error: 'if' branches have incompatible types 'Left' and 'Right'
+// current cortex-resolve: extra L6 strata-bug: cannot translate Unknown type to Core
 #end

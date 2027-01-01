@@ -39,6 +39,7 @@ procedure modifyContainerAndPrimitive(c: Container, x: int)
 {
   c#value := 1
 };
+// current cortex-verify: fails Laurel resolution failed: [modifies clause entry has non-composite type 'int'; only a heap object can be framed, modifies clause entry has non-composite type 'int'; only a heap object can be framed]
 #end
 
 /-! Value types are rejected regardless of shape: bare (`Color`, `Token`) and applied
@@ -75,6 +76,7 @@ procedure nominalValueModifies(s: Sequence<int>, t: Token, c: Color, b: Box<int>
   h#v := 1;
   g#w := 2
 };
+// current cortex-verify: fails Laurel resolution failed: [modifies clause entry has non-composite type 'Sequence<int>'; only a heap object can be framed, modifies clause entry has non-composite type 'Token'; only a heap object can be framed, modifies clause entry has non-composite type 'Color'; only a heap object can be framed, modifies clause entry has non-composite type 'Box<int>'; only a heap object can be framed]
 #end
 
 /-! A FIELD target `o#f` gates on the OWNER's type, so a value-type owner is dropped.
@@ -98,6 +100,7 @@ procedure fieldTargetOnValueOwner(b: Box<int>, h: Holder)
 {
   h#v := 1
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'x' is not defined, modifies clause field target has non-composite owner type 'Box<int>'; only a heap object can be framed]
 #end
 
 /-! A target whose type failed to resolve is dropped SILENTLY. Resolution has already reported
@@ -121,6 +124,7 @@ procedure unresolvedModifies(q: NoSuchType, n: Sequence<NoSuchType>, h: Holder)
 {
   h#v := 1
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'NoSuchType' is not defined, Resolution failed: 'NoSuchType' is not defined]
 #end
 
 /-! An EXCEPTIONAL frame (`throwsOn C { modifies … }`) is gated exactly like a normal one, and
@@ -153,6 +157,7 @@ procedure exceptionalFrame(c: Cell, t: Token, fail: bool)
   };
   c#value := 42
 };
+// current cortex-verify: fails Laurel resolution failed: [modifies clause entry has non-composite type 'Token'; only a heap object can be framed]
 #end
 
 /-! Same for a type resolution REFUSED rather than failed to find: a bare reference to a generic
@@ -174,4 +179,5 @@ procedure bareGenericModifies(s: Set, h: Holder)
 {
   h#v := 1
 };
+// current cortex-verify: fails Laurel resolution failed: [generic opaque type 'Set' must be applied to 1 type argument(s)]
 #end

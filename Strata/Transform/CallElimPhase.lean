@@ -88,13 +88,16 @@ def callElimPipelinePhase : PipelinePhase where
   requires := factSet![.wellFormedCalls, .typeAnnotated]
   establishes := factSet![.noCalls]
   -- `wellFormedCalls` holds of the output, which has no calls.
+  -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it checks a callee's
+  -- preconditions with `check` and assumes its postconditions. Proved outside the contract
+  -- (`callElim_keeps_noAsserts`, `Strata/Transform/PhaseTransportNoAsserts.lean`).
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noLoops, .noLoopInvariants,
                       .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
                          .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers]
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 end -- public section
 

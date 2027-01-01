@@ -455,7 +455,7 @@ example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) 
     another output sort: `ctorsKnown` checks the signature. -/
 example (C : LContext CoreLParams) (ts : TypeScopes) (m : CoreLParams.Metadata) (mty : LMonoTy)
     (n : String) (as : List LSort) (s : LSort) (es : List LConst) (f : LFunc CoreLParams)
-    (hf : C.functions[n]? = some f) (hout : f.output ≠ s.toMonoTy) :
+    (hf : C.functions[n]? = some f) (hout : f.output.sortAt s.paramSort ≠ s) :
     ¬ ExprWellTyped C ts (.const m (.dataConst n as s ⟨es⟩)) mty := by
   intro h
   have hc := h.2.2.ctorsKnown (.dataConst n as s ⟨es⟩) (by simp)

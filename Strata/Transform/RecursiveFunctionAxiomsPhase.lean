@@ -17,7 +17,12 @@ public section
 /-- Recursive-function axioms pipeline phase.
 
     Model-preserving: each axiom is an equation the function's definition satisfies, so
-    it holds in every model of the program and removes none. It changes only function
+    it holds in every model of the program and removes none. `Lambda.mkRecursiveAxioms_holds`
+    proves that each axiom holds in every model consistent with the factory, under premises
+    that are not all discharged for Core: its premise `hInterp`, that the model stays
+    consistent with the factory however it reads the names outside it, is proved only for
+    Core's built-ins (`FactoryInterpModel.consistent_of_agrees`), not for the factory of a
+    program with its own functions. It changes only function
     declarations, adding axioms, so it preserves every fact about procedure bodies,
     contracts and polymorphism. It does not claim `noBetaRedexes`, which `betaReduce`
     establishes after it.
@@ -36,6 +41,8 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
   maintainsIdentPrefixes := true
   phase.name := "recursiveAxioms"
   requires := factSet![.noPrecondsFromFuncs, .typeAnnotated]
+  -- `noAssertOnlyCheckAssume` is proved, as every fact that reads only procedures: the phase
+  -- changes functions only (`Core.recursiveAxioms_keeps`).
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                        .noLoopMeasures, .staticSingleAssignment,
                        .noPrecondsFromFuncs, .noNondetGuards, .hasObligationForm,
@@ -43,7 +50,7 @@ def Core.recursiveAxiomsPhase (options : Core.VerifyOptions := Core.VerifyOption
                        .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                        .exitsCovered, .armsHaveObligations, .closedFunctionBodies,
                        .groundFunctionBodies, .typesWellKindedAtDeclared, .opsCoreOrMonotyped,
-                       .triggerOpsInTriggers]
+                       .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
   -- `typeAnnotated`: each generated axiom is a function's body applied to a constructor and
   -- folded by the partial evaluator, so its proof needs the evaluator to keep annotations,
   -- which nothing proves yet. Believed true: the axioms are built from annotated bodies and

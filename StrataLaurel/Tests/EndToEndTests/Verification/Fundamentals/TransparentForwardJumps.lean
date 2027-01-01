@@ -38,6 +38,10 @@ procedure callerFails() opaque {
   check a == 2
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L18 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -62,6 +66,9 @@ procedure callerFails() opaque {
   check a == 11
 //^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L17 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
+// current cortex-verify: extra L17 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -79,6 +86,7 @@ procedure loopsBack(n: int) returns (r: int)
   } head;
   r := i
 };
+// current cortex-verify: missing L5 error: loops are not YET supported in transparent bodies or contracts
 #end
 
 /-! A label may be reused: the `exit L` inside the first block leaves that block, not the later
@@ -107,4 +115,7 @@ procedure callerRefuted() opaque {
   check a == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L19 error: assertion does not hold
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L19 error: assertion could not be proved
 #end

@@ -93,6 +93,7 @@ procedure mapAlias()
   var m: IM := mapConst(false);
   check select(m, 9) == false
 };
+// current cortex-interpret: fails 'mapAlias': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## An alias for a COMPOSITE
@@ -165,6 +166,7 @@ procedure genericAliasPreservesOrder()
   var s: Swapped<int, bool> := mapConst(5);
   check select(s, true) == 5
 };
+// current cortex-interpret: fails 'genericAliasSubstitutes': the nondeterministic-choice oracle was exhausted; 'genericAliasPreservesOrder': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 -- SOUNDNESS twin: the substituted map is a real `TotalMap int bool`, so a false read fails.
@@ -182,6 +184,7 @@ procedure genericAliasSubstitutesFalse()
   check select(m, 9) == true
 //^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-interpret: fails 'genericAliasSubstitutesFalse': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 -- The same program for the verifier, which sends the read to the solver without evaluating it
@@ -222,6 +225,8 @@ procedure genericAliasOfGenericComposite()
   b#val := 7;
   check b#val == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- SOUNDNESS twin for the cross-spelling: the field is the monomorph's real field.
@@ -241,6 +246,8 @@ procedure genericAliasOfGenericCompositeFalse()
   check b#val == 8
 //^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A generic alias of a generic DATATYPE
@@ -263,6 +270,7 @@ procedure genericAliasOfGenericDatatype()
   var o: Foo<int> := Som(5);
   check Bx..v(o) == 5
 };
+// current cortex-interpret: fails 'genericAliasOfGenericDatatype': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## The alias is transparent at a PARAMETER, and through a chain of generic aliases
@@ -303,6 +311,8 @@ procedure chainedGenericAlias()
   b#val := 5;
   check b#val == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## An alias in `new`'s type arguments, as a `throws` type, and in a parent's type arguments -/
@@ -349,6 +359,8 @@ procedure aliasInParent()
   b#val := 1;
   check b#val == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower', Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type, Cortex does not support the contract of procedure 'thrower', generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Allocating through a composite alias

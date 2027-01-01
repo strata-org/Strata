@@ -6,23 +6,38 @@
 module
 
 public import Strata.Languages.Cortex.HeapDefaults
-public import Strata.Languages.Cortex.HeapFactoryCheck
 public import Strata.Languages.Cortex.ExpressionInterp
 public import Strata.Languages.Cortex.Module
 public import Strata.Languages.Cortex.TypeCheck
 public import Strata.Languages.Cortex.Pipeline
-public import Strata.Languages.Cortex.LowerDispatch
 public import Strata.Languages.Cortex.LowerExceptions
 public import Strata.Languages.Cortex.LowerComposites
-public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.LowerGlobals
-public import Strata.Languages.Cortex.LowerCTE
 public import Strata.Languages.Core.Factory
 public import Strata.Languages.Cortex.FloatFactory
 public import Strata.Languages.Core.Program
 public import Strata.Languages.Core.Interpreter
 public import Strata.Languages.Core.StatementSemantics
 public import Strata.DL.Imperative.InterpreterCall
+public import Strata.Languages.Cortex.Semantics
+
+/-! # The Cortex interpreter
+
+A run of a Cortex program as it is, on Core's interpreter, with only the lowering of its time binders
+(`lowerStamps`) and its unspecified values (`withOpaqueValues`): Core's call
+stepper (`Calls.stepCmdWith`) steps each command through Cortex's view of it (`viewWith`), and calls
+through Cortex's call protocol (`Calls.CallProtocol` of `HostM`), which passes the globals in and
+out of a callee and runs a callee's body under Cortex's driver (`runCFG`). The driver runs each
+command of a block with its constraint checks (`Sem.Fr.blockCmds`), with every reference type
+erased to `$Composite` (`eraseIRCmd`), and routes an exception (`StopReason.raised`) to
+the handler that catches it, out of the procedure, or to the end of the procedure after the failed
+check that it is not uncaught (`route`). The heap is the run's `HState`, in the monad's state; a
+reference is a value `$MkComposite(address, tag)` of the datatype `$Composite`, which the
+interpreter's factory declares (`programFactory`). A read of a state other than the current one (`old`, a
+snapshot label) reads the state that the run recorded for it (`HeapEffects.takeSnapshot`): the body records its
+entry state when it starts, a `snapshot` command records the state at its point, and a return releases the records
+of the body and of its calls (`releaseAtReturns`).
+-/
 
 namespace Cortex.Interp
 
@@ -72,11 +87,10 @@ instance : CmdDefs CortexExpression IRCmd where
 
 inductive StopReason where
   | engine (reason : Imperative.StopReason)
+  /-- A time binder that `lowerStamps` leaves: the run does not evaluate it. -/
   | lowering (msg : String)
   | typeError (msg : String)
   | notLowered (what : String)
-  | exceptionsUnsupported
-  | inoutArgumentMismatch (name : ProcName)
   | procedureWithoutBody (name : ProcName)
   | callWithoutBody (name : ProcName)
   | invalidDatatypes (msg : String)
@@ -107,10 +121,15 @@ inductive StopReason where
   | noDefault (msg : String)
   /-- A command used an unspecified value (`opaqueValue`) in a way the value would decide: `what` says which. -/
   | implementationDefined (what : String)
+  /-- A thrown exception, the value `v`, on its way to a handler: it leaves a callee with the values
+  `globals` of the globals the call copies back (`Sem.callGlobals`). It is not a stop of the run
+  until it leaves the entry procedure. -/
+  | raised (v : Expr) (globals : List (Core.Expression.Ident × Expr))
   | at (md : MD) (r : StopReason)
   deriving Repr, Inhabited
 
 @[expose] def StopReason.locate (md : MD) : StopReason → StopReason
+  | r@(.raised ..) => r
   | r@(.at m inner) => if (Imperative.getFileRange m).isSome then r else .at md inner
   | r => .at md r
 
@@ -272,8 +291,7 @@ to no object, `noObject` or an address that no allocation gave (`danglingReferen
 @[expose] def boolLit (b : Bool) : Expr := if b then tt else ff
 
 /-- The class or array type a type test against `ty` tests, which the interpreter runs on the
-reference's tag. `LowerCTE` lowers a test against a constrained type before the run, and the
-interpreter does not run a test against any other type. -/
+reference's tag. It does not run a test against any other type. -/
 @[expose] def testedTy? (prog : UnorderedProgram) (ty : Core.Expression.Ty) : Option Lambda.LMonoTy :=
   (LTy.toMonoType? (ty : LTy)).filter fun t =>
     (arrayElem? t).isSome || match t with
@@ -296,14 +314,18 @@ reference. -/
 does not evaluate. -/
 @[expose] def opaqueKeys (tag : String) : String := s!"$opaqueKeys:{tag}"
 
-/-- The value of type `ty` of `tag`, a function without a body, at `keys`: `opaqueCtor ty` applied to a function whose
-body applies `opaqueKeys tag` to the keys. The function makes it a value (`Lambda.LExpr.isValue`), as Core does not
+/-- The value of type `ty` of `tag`, a function without a body, at `keys`, each with its type: `opaqueCtor ty` applied to
+a function whose body applies `opaqueKeys tag` to the keys. Its operators are annotated with their types, as no type
+checker runs after it. The function makes it a value (`Lambda.LExpr.isValue`), as Core does not
 evaluate under a binder. Core decides it equal to another value only when that is the same, of the same tag and keys
 (`Lambda.LExpr.eql`), and gets stuck at any other use of it. -/
-@[expose] def opaqueValue (ty : LMonoTy) (tag : String) (keys : List Core.CoreExpr) : Core.CoreExpr :=
-  let op (n : String) : Core.CoreExpr := .op Core.coreLoc ⟨n, ()⟩ none
-  .app Core.coreLoc (op (opaqueCtor ty))
-    (.abs Core.coreLoc "_" (some .int) (Lambda.LExpr.mkApp Core.coreLoc (op (opaqueKeys tag)) keys))
+@[expose] def opaqueValue (ty : LMonoTy) (tag : String) (keys : List (Core.CoreExpr × LMonoTy)) :
+    Core.CoreExpr :=
+  let op (n : String) (t : LMonoTy) : Core.CoreExpr := .op Core.coreLoc ⟨n, ()⟩ (some t)
+  .app Core.coreLoc (op (opaqueCtor ty) (.arrow (.arrow .int .bool) ty))
+    (.abs Core.coreLoc "_" (some .int)
+      (Lambda.LExpr.mkApp Core.coreLoc (op (opaqueKeys tag) (keys.foldr (fun (_, t) r => .arrow t r) .bool))
+        (keys.map (·.1))))
 
 /-- The tag of `v`, if `v` is an unspecified value (`opaqueValue`). -/
 @[expose] def opaqueTag? (v : Expr) : Option String :=
@@ -381,8 +403,8 @@ such as an index. -/
 
 /-- `x`, in which a step stuck at a use of an unspecified value that would decide it (`stuckUse?`) stops the run
 (`implementationDefined`). -/
-@[expose] def stopAtUnspecified (fuel : Nat) (f : LFactory) (σ : Core.Expression.Ident → Option Expr)
-    (es : List Expr) (x : m Store) : m Store :=
+@[expose] def stopAtUnspecified {α : Type} (fuel : Nat) (f : LFactory)
+    (σ : Core.Expression.Ident → Option Expr) (es : List Expr) (x : m α) : m α :=
   tryCatch x fun e =>
     match e with
     | .expressionDidNotEvaluate | .illTypedValue =>
@@ -428,6 +450,23 @@ the current heap. -/
   | .instanceOfComponent _ obj arr _ => [arr, obj]
   | _ => []
 
+/-- The values of the witnesses of the fields of a new object of type `t` whose types are
+constrained types that have one (`witnessOf`), so that such a field holds a value of its type. -/
+@[expose] def witnessValues (prog : UnorderedProgram) (fuel : Nat) (f : LFactory) (σ : Store)
+    (t : LMonoTy) : m (List (FieldRef × Expr)) :=
+  (objectFields prog t).filterMapM fun (r, ty) =>
+    match witnessOf prog ty with
+    | some w => return some (r, ← evalExpr fuel f σ (TypeCheck.eraseExpr .lowered prog w))
+    | none => return none
+
+/-- A new object or array `o` (`newObject`, `newArrayObject`) with the types in its initial values
+erased (`TypeCheck.eraseExpr`), as the witnesses are (`witnessValues`) and the program's
+expressions before a run: the default `Null()` of a `NullableRef<C>` field or element, written at
+`NullableRef<C>`, is annotated at `NullableRef<$Composite>`, the type the run gives it. -/
+@[expose] def erasedNew (prog : UnorderedProgram) (o : Obj) : Obj :=
+  let erase := TypeCheck.eraseExpr .lowered prog
+  { o with fields := fun r => (o.fields r).map erase, elems := o.elems.map (·.map erase) }
+
 /-- The step of a Cortex command that is not a base command or a call: a cast, and the heap
 commands, which read and write the run's heap (`HeapEffects`) with the functions of
 `Cortex.HState`.
@@ -440,6 +479,15 @@ an object at its address, and only a reference to no object (a negative address)
 `instanceOfComponent` looks up the array, to learn its element type. -/
 @[expose] def extCmdWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) (fuel : Nat)
     (f : LFactory) (σ : Store) : IRCmd → m Store
+  | .cast x _ e _ _ => do
+    setVar σ x (← evalExpr fuel f σ e)
+  | .new x c inits _ => do
+    if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
+    let vals ← inits.mapM fun (r, e) => return (r, ← evalExpr fuel f σ e)
+    let wits ← witnessValues prog fuel f σ (tcon c)
+    let o := erasedNew prog (newObject prog c)
+    allocTo σ x c { o with fields := fun r =>
+      ((vals.lookup r).orElse fun _ => wits.lookup r).orElse fun _ => o.fields r }
   | .cmd (.set (.var x) (.det (.read _ (.field o r) _)) _) => do
     let hs ← readHeap σ x
     let (a, ob) ← deref hs (← evalExpr fuel f σ o)
@@ -457,12 +505,6 @@ an object at its address, and only a reference to no object (a negative address)
       | some hs' => HeapEffects.setHeap hs'; pure σ
       | none => throwThe StopReason (.missingField r)
     else throwThe StopReason (.missingField r)
-  | .cast x _ e _ _ => do
-    setVar σ x (← evalExpr fuel f σ e)
-  | .new x c [] _ => do
-    if (prog.findComposite? c).isNone then throwThe StopReason (.typeError s!"unknown class {c}")
-    allocTo σ x c (newObject prog c)
-  | .new _ _ (_ :: _) _ => throwThe StopReason (.notLowered "new with initializers")
   | .instanceOf x o ty _ =>
     match testedTy? prog ty with
     | none => throwThe StopReason (.notLowered "instanceOf")
@@ -481,7 +523,11 @@ an object at its address, and only a reference to no object (a negative address)
     if k > maxArrayLength then throwThe StopReason (.arrayLengthOverLimit k maxArrayLength)
     match newArrayObject prog t k.toNat with
     | .error msg => throwThe StopReason (.noDefault msg)
-    | .ok o => allocTo σ x (LowerComposites.arrayTag (arrayTy t)) o
+    | .ok o =>
+      let o := erasedNew prog o
+      let wits ← witnessValues prog fuel f σ (arrayTy t)
+      allocTo σ x (LowerComposites.arrayTag (arrayTy t))
+        { o with fields := fun r => (wits.lookup r).orElse fun _ => o.fields r }
   | .readElem x arr idx ety _ => do
     let hs ← readHeap σ x
     let (a, o) ← deref hs (← evalExpr fuel f σ arr)
@@ -527,8 +573,6 @@ an object at its address, and only a reference to no object (a negative address)
           (prog.componentOf et)))
       | none => stop .illTypedValue
   | .cmd (.set (.var x) (.det (.read _ (.var y) _)) _) => do
-    -- A target of a hoisted read is read in the current store: a recorded store may hold the
-    -- value it had before the read.
     let snap ← snapshotFor σ x
     let recorded := if (atLabel? y).isSome then none else snap.bind fun p => p.1 y
     match recorded.or (σ.get y) with
@@ -554,39 +598,141 @@ an object at its address, and only a reference to no object (a negative address)
     (σ : Store) : IRCmd → m Store :=
   extCmdWith prog (LowerComposites.arrayTypes prog) fuel f σ
 
-@[expose] def callArgs (p : Procedure) (lhs : List Core.Expression.Ident)
-    (args : List Expr) : Option (List (CallArg CortexExpression)) :=
-  let ins := p.inputs.map Prod.fst
-  let outs := p.outputs.map Prod.fst
-  if ins.length != args.length || outs.length != lhs.length then none
-  else merge (ins.zip args) (outs.zip lhs)
-where
-  merge : List (Core.Expression.Ident × Expr) → List (Core.Expression.Ident × Core.Expression.Ident) →
-      Option (List (CallArg CortexExpression))
-    | [], os => some (os.map fun (_, x) => .outArg x)
-    | (n, a) :: is, os =>
-      match os.findIdx? (·.1 == n) with
-      | some j =>
-        match os.drop j, a with
-        | (_, x) :: after, .read _ (.var y) _ =>
-          if x == y then
-            (merge is after).map fun rest =>
-              ((os.take j).map fun (_, z) => CallArg.outArg (P := CortexExpression) z) ++
-                [CallArg.inoutArg (P := CortexExpression) x] ++ rest
-          else none
-        | _, _ => none
-      | none => (merge is os).map (CallArg.inArg (P := CortexExpression) a :: ·)
-
 /-- Whether a call to `p` fails the run at once: `p` has no body to run, and no precondition of it marks a stop. -/
 @[expose] def callsWithoutBody (p : Procedure) : Bool :=
   p.body.isNone && (p.requires.findSome? fun pre => stopSummary? pre.cond pre.md).isNone
 
-/-- Whether `c` is a hoisted read of a variable in a recorded state (`atLabel?`), which `extCmd`
+/-- The command `c` as the interpreter runs it: its expressions, and the types of its base
+commands, erased (`TypeCheck.eraseMono`): every constrained type as its base and every
+reference type as `$Composite`. The types that a type test and an array command state stay: the heap
+commands read them as the program's types. -/
+@[expose] def eraseIRCmd (prog : UnorderedProgram) : IRCmd → IRCmd :=
+  mapCmd (TypeCheck.eraseExpr .lowered prog)
+    (fun | .forAll vs t => .forAll vs (TypeCheck.eraseMono .lowered prog t)) id id
+
+/-- The command `c`, in which a declaration without a value, or a havoc, of a variable of a
+constrained type with a witness gives the variable the witness (`witnessOf`): the interpreter's
+choice of a value of the type, which the assumption of its constraint that follows
+(`Sem.checkedBaseCmd`) holds of. `vars` gives the constrained types of the variables. -/
+@[expose] def witnessInit (prog : UnorderedProgram) (vars : List (String × String)) :
+    IRCmd → IRCmd
+  | c@(.cmd (.init x ty .nondet md)) =>
+    match witnessOf prog ty with
+    | some w => .cmd (.init x ty (.det w) md)
+    | none => c
+  | c@(.cmd (.set (.var x) .nondet md)) =>
+    match vars.lookup x.name >>= fun t => witnessOf prog (.forAll [] (tcon t)) with
+    | some w => .cmd (.set (.var x) (.det w) md)
+    | none => c
+  | c => c
+
+/-- The command `c` with the checks of the heap commands and type tests that the constraint
+checks of a command (`Sem.checkedCmd`) do not make, for the constrained variables `vars`:
+- a type test against a constrained type whose base is a class tests the type of the object the
+  reference refers to, then the constraint, as a constrained type over a class holds only of the
+  class's objects; one whose base is an array type tests the constraint alone, after it checks that
+  the reference refers to an object;
+- a write to a field or an element of a constrained type, and an initializer of a `new`, is checked
+  against the constraint before it reaches the heap, as an assignment to a variable of that type is;
+- the target of a type test, of a `new`, of a `newArray` and of a read of a field or an element is
+  checked against its type, as the target of an assignment is, also when the field's type is the
+  target's. -/
+@[expose] def nativeChecks (prog : UnorderedProgram) (vars : List (String × String)) :
+    IRCmd → List IRCmd
+  | c@(.instanceOf x o t md) =>
+    let target := (Sem.checkVar prog vars true x md).map .cmd
+    match conTyName? t >>= fun n => (baseOf prog.constrained n).map (n, ·) with
+    | some (n, base) =>
+      if (prog.findComposite? n).isSome then [c] ++ target else
+      let test := IRCmd.instanceOf x o (.forAll [] base) md
+      let p := (pred prog.constrained n o).getD tt
+      match base with
+      | .tcons b [] =>
+        if (prog.findComposite? b).isSome then
+          [test, .cmd (.set (.var x) (.det (mkAnd (mkFvar x.name) p)) md)] ++ target
+        else [c]
+      | _ =>
+        if (arrayElem? base).isSome then [test, .cmd (.set (.var x) (.det p) md)] ++ target else [c]
+    | none => [c] ++ target
+  | c@(.writeField _ r v md) =>
+    match prog.findField? r with
+    | some d => (Sem.checkOf prog true (mangle (Sem.fieldDeclTy d)) v md).map .cmd ++ [c]
+    | none => [c]
+  | c@(.writeElem _ _ v (.forAll _ m) md) => (Sem.checkOf prog true (mangle m) v md).map .cmd ++ [c]
+  | c@(.new x _ inits md) =>
+    (inits.flatMap fun (r, v) => match prog.findField? r with
+      | some d => (Sem.checkOf prog true (mangle (Sem.fieldDeclTy d)) v md).map .cmd
+      | none => []) ++ c :: (Sem.checkVar prog vars true x md).map .cmd
+  | c@(.newArray x _ _ md) => c :: (Sem.checkVar prog vars true x md).map .cmd
+  | c@(.cmd (.set (.var x) (.det (.read _ (.field _ _) _)) md)) | c@(.readElem x _ _ _ md) => c :: (Sem.checkVar prog vars true x md).map .cmd
+  | c => [c]
+
+/-- The globals of `prog` of a constrained type, each with that type. -/
+@[expose] def constrainedGlobals (prog : UnorderedProgram) : List (String × String) :=
+  Sem.constrainedVars prog prog.globals none
+
+/-- The checks of the constraints of the constrained globals that a call of `p` passes
+(`Sem.callGlobals`): assertions when `assert`, assumptions otherwise. A call passes a global in and
+out, so its callee assumes the global's constraint on entry and checks it on a normal return, as it
+does for an input and an output. -/
+@[expose] def globalChecks (prog : UnorderedProgram) (p : Procedure) (assert : Bool) :
+    List (Cmd CortexExpression) :=
+  (Sem.callGlobals prog p).flatMap fun g => Sem.checkVar prog (constrainedGlobals prog) assert g p.md
+
+/-- The frame of the body `b` of `p` (`Sem.procFrame`), with the constrained globals: an entry
+procedure, which declares the globals, checks each write to one, as it does a local's; another
+procedure checks them on a normal return (`globalChecks`). -/
+@[expose] def frameOf (prog : UnorderedProgram) (p : Procedure) (b : Body) (entry : Bool) : Sem.Fr :=
+  let fr := Sem.procFrame prog p b
+  if entry then { fr with vars := fr.vars ++ constrainedGlobals prog }
+  else { fr with exits := fr.exits ++ globalChecks prog p true }
+
+/-- The CFG the interpreter runs for the body `b` of `p`: the commands of each block with their
+constraint checks (`Sem.Fr.blockCmds`, each command with its checks, and the checks of a normal
+return in a block that ends the procedure) at the frame `frameOf` gives, all erased (`eraseIRCmd`). -/
+@[expose] def frameCfg (prog : UnorderedProgram) (p : Procedure) (b : Body) (entry : Bool := false) :
+    Imperative.DetCFG CortexExpression IRCmd :=
+  let fr := frameOf prog p b entry
+  { entry := b.cfg.entry
+    blocks := b.cfg.blocks.map fun (l, blk) =>
+      (l, { blk with
+        cmds := (fr.blockCmds prog { blk with cmds := blk.cmds.flatMap (nativeChecks prog fr.vars) }).map
+          (eraseIRCmd prog ∘ witnessInit prog fr.vars)
+        transfer := blk.transfer.mapGuard (TypeCheck.eraseExpr .lowered prog) }) }
+
+/-- The arguments of a call as `Calls.callBody` passes them to the call protocol of Cortex: the
+arguments as inputs, then the targets as outputs. The protocol (`enter`, `leave`) matches them to
+the callee's inputs and outputs by position. -/
+@[expose] def cortexArgs (lhs : List Core.Expression.Ident) (args : List Expr) :
+    List (CallArg CortexExpression) :=
+  args.map (CallArg.inArg (P := CortexExpression)) ++ lhs.map (CallArg.outArg (P := CortexExpression))
+
+/-- The type of the object a reference `v` refers to: the class or array type its tag names, among
+the array types `arrays` of `prog`. -/
+@[expose] def dynTy? (prog : UnorderedProgram) (arrays : List LMonoTy) (v : Expr) : Option LMonoTy := do
+  let tag ← refTag? v
+  if (prog.findComposite? tag).isSome then return tcon tag
+  arrays.find? (LowerComposites.arrayTag · == tag)
+
+/-- The values in `σ` of the globals that a call of `p` passes (`Sem.callGlobals`). -/
+@[expose] def globalsOf (prog : UnorderedProgram) (p : Procedure) (σ : Store) :
+    List (Core.Expression.Ident × Expr) :=
+  (Sem.callGlobals prog p).filterMap fun g => (σ.get g).map (g, ·)
+
+/-- `σ` with each of `gs` bound. -/
+@[expose] def bindAll (σ : Store) (gs : List (Core.Expression.Ident × Expr)) : Store :=
+  gs.foldl (fun σ (g, v) => σ.update g v) σ
+
+/-- Whether `c` is a hoisted read of a variable in a recorded state (`atLabel?`), which `extCmdWith`
 runs. -/
 @[expose] def atVarRead : Cmd CortexExpression → Bool
   | .set (.var x) (.det (.read _ (.var _) _)) _ => (atLabel? x).isSome
   | _ => false
 
+/-- The view of a command for the stepper. A call of a procedure without a body stops the run
+(`callsWithoutBody`), a virtual call of a method whose dispatch target has none as well. Whether a
+method without a body is closed (an override must exist in the program) or open (read by its
+contract) is left to a later change. -/
 @[expose] def viewWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) :
     IRCmd → CmdView CortexExpression IRCmd Hdr m
   | c@(.cmd (.set (.var _) (.det (.read _ (.field _ _) _)) _)) | c@(.cmd (.set (.field _ _) (.det _) _)) =>
@@ -607,22 +753,30 @@ runs. -/
           (stepBaseCmdStore (P := CortexExpression) fuel env.factory env.store c)))
   | .call lhs n args md =>
     match prog.findProcedure? n with
-    | none => .call n (args.map (CallArg.inArg (P := CortexExpression)) ++
-        lhs.map (CallArg.outArg (P := CortexExpression))) md some
     | some p =>
-      if callsWithoutBody p then .ext fun _ _ => throwThe StopReason (.callWithoutBody n) else
-      match callArgs p lhs args with
-      | some cas => .call n cas md some
-      | none => .ext fun _ _ => throwThe StopReason (.inoutArgumentMismatch n)
-  | .virtualCall .. => .ext fun _ _ => throwThe StopReason (.notLowered "virtualCall")
-  | .throw _ _ => .ext fun _ _ => throwThe StopReason .exceptionsUnsupported
+      if callsWithoutBody p then .ext fun _ _ => throwThe StopReason (.callWithoutBody n)
+      else .call n (cortexArgs lhs args) md some
+    | none => .call n (cortexArgs lhs args) md some
+  | .virtualCall lhs owner meth args md => .ext fun fuel env => do
+    let some recv := args.head? | throwThe StopReason (.typeError "virtual call without a receiver")
+    let r ← evalExpr fuel env.factory env.store recv
+    liveRef r
+    let some t := dynTy? prog arrays r | stop .illTypedValue
+    let target := prog.dispatch owner meth t
+    if let some p := prog.findProcedure? target then
+      if callsWithoutBody p then throwThe StopReason (.callWithoutBody target)
+    let pre := Sem.callPreChecks prog (implName owner meth) args md
+    let store ← pre.foldlM (init := env.store) fun σ c =>
+      stepBaseCmdStore (P := CortexExpression) fuel env.factory σ
+        (mapBaseCmd (TypeCheck.eraseExpr .lowered prog) id c)
+    pure (.call { env with store } target (cortexArgs lhs args) md some)
+  | .throw e _ => .ext fun fuel env => do
+    let v ← evalExpr fuel env.factory env.store e
+    liveRef v
+    throwThe StopReason (.raised v [])
   | c => .ext fun fuel env => do
     pure (.done (← stopAtUnspecified fuel env.factory env.store.get (extExprs c)
       (extCmdWith prog arrays fuel env.factory env.store c)))
-
-/-- `viewWith` at the array types of `prog`. -/
-@[expose] def view [HeapEffects m] (prog : UnorderedProgram) : IRCmd → CmdView CortexExpression IRCmd Hdr m :=
-  viewWith prog (LowerComposites.arrayTypes prog)
 
 /-- A free precondition becomes a `Free` check, assumed at a call and not checked; any other
 precondition a `Default` one. -/
@@ -634,48 +788,52 @@ precondition a `Default` one. -/
     (label, ({ expr := post.cond, md := post.md, attr := if post.free then .Free else .Default }
       : Imperative.Check CortexExpression)))
 
-@[expose] def calleeTable (prog : UnorderedProgram) (n : String) : Option IProcedure :=
-  (prog.findProcedure? n).map fun p =>
-    let body := (p.body.getD { cfg := { entry := "$none", blocks := [] }, handlers := [] }).cfg
-    -- A call checks the callee's other preconditions, then stops at its first command, without running the callee.
-    let body := match p.requires.findSome? (fun pre => stopSummary? pre.cond pre.md) with
-      | none => body
-      | some s =>
-        let entry := freshLabel "$stop" (body.blocks.map (·.1))
-        let marker : Cortex.LBlock :=
-          { cmds := [.cmd (.check "$stop" HasBool.ff ((.empty : MD).withPropertySummary s))],
-            transfer := .jump body.entry }
-        { entry, blocks := (entry, marker) :: body.blocks }
-    { header := { name := p.name, inputs := p.inputs.map Prod.fst,
-                  outputs := p.outputs.map Prod.fst }
-      spec := { preconditions := ListMap.ofList ((p.requires.zipIdx.filter fun (pre, _) =>
-                    (stopSummary? pre.cond pre.md).isNone).map fun (pre, i) =>
-                  (s!"requires_{i}", ({ expr := pre.cond, md := pre.md, attr := preAttr pre }
-                    : Imperative.Check CortexExpression)))
-                postconditions := ensuresChecks p }
-      body := .cfg body false }
+/-- The procedure a call of `p` runs, for Core's call stepper: its preconditions as checks, the
+assumptions of the constraints of its inputs (`Sem.entryChecks`) as free checks after them, its
+postconditions as checks, and its body as the CFG `frameCfg` gives. A precondition that marks a
+stop makes the call check the other preconditions, then stop at the body's first command. -/
+@[expose] def calleeOf (prog : UnorderedProgram) (p : Procedure) : IProcedure :=
+  let b := p.body.getD { cfg := { entry := "$none", blocks := [] }, handlers := [] }
+  let body := frameCfg prog p b
+  let body := match p.requires.findSome? (fun pre => stopSummary? pre.cond pre.md) with
+    | none => body
+    | some s =>
+      let entry := freshLabel "$stop" (body.blocks.map (·.1))
+      let marker : Cortex.LBlock :=
+        { cmds := [.cmd (.check "$stop" HasBool.ff ((.empty : MD).withPropertySummary s))],
+          transfer := .jump body.entry }
+      { entry, blocks := (entry, marker) :: body.blocks }
+  let erase := TypeCheck.eraseExpr .lowered prog
+  let pres := (p.requires.zipIdx.filter fun (pre, _) => (stopSummary? pre.cond pre.md).isNone).map
+    fun (pre, i) => (s!"requires_{i}", ({ expr := erase pre.cond, md := pre.md, attr := preAttr pre }
+      : Imperative.Check CortexExpression))
+  let entry := (Sem.entryChecks prog p ++ globalChecks prog p false).zipIdx.filterMap fun (c, i) =>
+    match c with
+    | .assume _ e md => some (s!"$entry_{i}", ({ expr := erase e, md, attr := .Free }
+        : Imperative.Check CortexExpression))
+    | _ => none
+  { header := { name := p.name, inputs := p.inputs.map Prod.fst,
+                outputs := p.outputs.map Prod.fst }
+    spec := { preconditions := ListMap.ofList (pres ++ entry)
+              postconditions := ListMap.ofList ((ensuresChecks p).toList.map fun (l, c) =>
+                (l, { c with expr := erase c.expr })) }
+    body := .cfg body false }
+
+/-- The procedures of `prog` that a call may enter, by name (the first of a name, as
+`UnorderedProgram.findProcedure?` finds it), each as `calleeOf` gives it. Each is built when a call first
+enters it, and once for the run: building one frames its whole body, which a call must not repeat. -/
+@[expose] def calleeTable (prog : UnorderedProgram) : Std.HashMap String (Thunk IProcedure) :=
+  prog.procedures.foldl (init := {}) fun t p =>
+    if t.contains p.name then t else t.insert p.name (Thunk.mk fun _ => calleeOf prog p)
 
 @[expose] def locatedAt {α : Type} (md : MD) (x : m α) : m α :=
   tryCatchThe StopReason x fun e => throwThe StopReason (e.locate md)
-
-/-- The stepper of the interpreter, at the array types `arrays` of `prog`. A run binds
-`LowerComposites.arrayTypes prog` once and passes it here (`startProc`), since computing it is a
-traversal of the whole program. -/
-@[expose] def stepperWith [HeapEffects m] (prog : UnorderedProgram) (arrays : List LMonoTy) :
-    Imperative.StepCmdM CortexExpression IRCmd m :=
-  fun fuel env c =>
-    locatedAt (IRCmd.md c) (stepCmdWith (viewWith prog arrays) (fun c x => locatedAt (IRCmd.md c) x)
-      (calleeTable prog) .execute Imperative.defaultMaxCallDepth fuel env c)
-
-@[expose] def stepper [HeapEffects m] (prog : UnorderedProgram) :
-    Imperative.StepCmdM CortexExpression IRCmd m :=
-  stepperWith prog (LowerComposites.arrayTypes prog)
 
 /-- The first source location the run reaches from `cmds` and then `tr`: the passes that lower a program add commands
 and jumps without one, as the prologue of an entry, which runs before its first command. A jump without a location
 to one block is followed there, at most `n` blocks deep. -/
 @[expose] def firstLocated (g : Cortex.LCFG) :
-    Nat → List IRCmd → Imperative.TransferCmd Label CortexExpression → MD
+    Nat → List IRCmd → Imperative.DetTransferCmd Label CortexExpression → MD
   | n, cmds, tr =>
     match cmds.find? (fun c => (Imperative.getFileRange (IRCmd.md c)).isSome) with
     | some c => IRCmd.md c
@@ -687,7 +845,8 @@ to one block is followed there, at most `n` blocks deep. -/
           | some blk => firstLocated g n blk.cmds blk.transfer
           | none => md
         else md
-      | _, .condGoto _ _ _ md | _, .finish md | _, .nondetGoto _ _ md => md
+      | _, .condGoto _ _ _ md | _, .finish md => md
+      | _, _ => .empty
 
 /-- Where the run in `c` goes on: its next command, or its block's transfer, the first of them with a source
 location. -/
@@ -699,9 +858,39 @@ location. -/
   | .inBlock g _ cmds tr _ => firstLocated g g.blocks.length cmds tr
   | .terminal _ => .empty
 
-/-- Run `cfgc` until it ends or `fuel` runs out, each step at `fuel`. -/
-@[expose] def runCFG (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) (fuel : Nat)
-    (cfgc : Config) : m Config :=
+/-- Where an exception `v` raised by the command `c` of the block `t` of a body of `p` goes: to
+the first handler of `p`'s body that covers `t` and
+catches the type of the object `v` refers to, with its binder set to `v`; out of the body when
+`p` declares the exceptions it throws, with the values of the globals; and else to the end of the
+body, after the failed check that the exception is not uncaught. A raise that leaves a callee
+comes with the values of the globals of the callee, which the caller gets back first. -/
+@[expose] def route (prog : UnorderedProgram) (arrays : List LMonoTy) (p : Procedure) (g : Imperative.DetCFG CortexExpression IRCmd)
+    (t : Label) (c : IRCmd) (env : Env) (v : Expr) (gs : List (Core.Expression.Ident × Expr)) :
+    m Config := do
+  let σ := bindAll env.store gs
+  let some ty := dynTy? prog arrays v | stop .illTypedValue
+  match p.body.bind fun b => b.handlerFor? prog t ty with
+  | some h => pure (.atBlock g h.target { env with store := σ.update h.binder v })
+  | none =>
+    match p.throws with
+    | some _ => throwThe StopReason (.raised v (globalsOf prog p σ))
+    | none =>
+      let ff : Expr := HasBool.ff (P := CortexExpression)
+      let arg (md : MD) : EventArg :=
+        { factory := env.factory, store := σ.get, label := "uncaught_exception", expr := ff,
+          metadata := md }
+      InterpEffects.emit (P := CortexExpression)
+        (.check (arg (LowerExceptions.uncaughtMd (Sem.raiseSummary prog c) (IRCmd.md c))))
+      InterpEffects.emit (P := CortexExpression) (.assume (arg (IRCmd.md c)))
+      pure (.terminal { env with store := σ })
+
+/-- Run the body of `p` from `cfgc` until it ends or `fuel` runs out, each step at `fuel`, with
+the exceptions its commands raise routed as `route` routes them. Where the fuel runs out the stop is
+placed at the command the run would have gone on with if `locateOutOfFuel` holds, and is left to the
+caller of the body to place otherwise. -/
+@[expose] def runCFG (prog : UnorderedProgram) (arrays : List LMonoTy) (p : Procedure)
+    (step : Imperative.StepCmdStoreM CortexExpression IRCmd m) (fuel : Nat) (cfgc : Config)
+    (locateOutOfFuel : Bool := true) : m Config :=
   go fuel cfgc
 where
   /-- Step with `n` fuel left, each step at the bound `fuel`, the fuel the run starts with. -/
@@ -711,16 +900,35 @@ where
       | .terminal _ => pure cfgc
       | _ =>
         match n with
-        -- Out of fuel: the stop is where the run would have gone on; in a callee, which Core's call rule runs, the call.
-        | 0 => locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
+        | 0 =>
+          if locateOutOfFuel then locatedAt (nextMd cfgc) (throw .replayFuelExhausted)
+          else throw .replayFuelExhausted
         | n + 1 => do
           let next ← match cfgc with
-            | .inBlock _ _ [] (.condGoto _ _ _ md) _ | .inBlock _ _ [] (.nondetGoto _ _ md) _ =>
-              locatedAt md (Imperative.stepInterpCFG step fuel cfgc)
+            | .inBlock _ _ [] (.condGoto e _ _ md) env =>
+              locatedAt md (stopAtUnspecified fuel env.factory env.store.get [e]
+                (Imperative.stepInterpCFG step fuel cfgc))
+            | .inBlock g t (c :: _) _ env =>
+              tryCatchThe StopReason (Imperative.stepInterpCFG step fuel cfgc) fun
+                | .raised v gs => route prog arrays p g t c env v gs
+                | e => throwThe StopReason e
             | _ => Imperative.stepInterpCFG step fuel cfgc
           go n next
 
 abbrev Oracle := LFactory → Core.Expression.Ty → Nat → Option Expr
+
+/-- What a run reads: the program, and the oracle that gives the values of its choices; the array types
+of the program (`LowerComposites.arrayTypes`) and the table of its callees (`calleeTable`), which a run
+computes once, as each is a traversal of the whole program or of a whole body. -/
+structure HostCfg where
+  prog : UnorderedProgram
+  oracle : Oracle
+  arrays : List LMonoTy
+  callees : Std.HashMap String (Thunk IProcedure)
+
+/-- The configuration of a run of `prog`, with the array types and the callee table computed for it. -/
+def HostCfg.ofProg (prog : UnorderedProgram) (oracle : Oracle) : HostCfg :=
+  { prog, oracle, arrays := LowerComposites.arrayTypes prog, callees := calleeTable prog }
 
 structure HostState where
   trace : Array Event := #[]
@@ -731,7 +939,7 @@ structure HostState where
   that a return released (`releaseLabel`). -/
   snaps : Array (Imperative.RStore CortexExpression × HState) := #[]
 
-abbrev HostM := ReaderT Oracle (ExceptT StopReason (StateM HostState))
+abbrev HostM := ReaderT HostCfg (ExceptT StopReason (StateM HostState))
 
 instance : MonadExceptOf Imperative.StopReason HostM where
   throw r := throwThe StopReason (.engine r)
@@ -742,7 +950,7 @@ instance : MonadExceptOf Imperative.StopReason HostM where
 
 instance : InterpEffects CortexExpression HostM where
   choose rf _ ty := do
-    let oracle ← read
+    let oracle := (← read).oracle
     let n ← modifyGetThe HostState fun st => (st.choices, { st with choices := st.choices + 1 })
     match oracle rf ty n with
     | some v =>
@@ -760,62 +968,138 @@ instance : HeapEffects HostM where
   getSnapshot k := return (← getThe HostState).snaps[k]?
   releaseSnapshots k := modifyThe HostState fun st => { st with snaps := st.snaps.shrink k }
 
+/-- The Cortex procedure of the callee `n` of a run's program. -/
+@[expose] def calleeProc (n : String) : HostM Procedure := do
+  match (← read).prog.findProcedure? n with
+  | some p => pure p
+  | none => throw (.unsupportedCalleeNotFound n)
+
+/-- Cortex's call protocol:
+- on entry, the callee's frame holds the values of the globals the call passes (`Sem.callGlobals`),
+  the arguments at the inputs, and the values of the targets of the outputs that are not inputs
+  (`Sem.chosenOutputs`) at those outputs;
+- the body runs under Cortex's own driver (`runCFG`), which routes the exceptions it raises; an exception
+  that leaves the body drops the records the body and its calls took, as a return does
+  (`releaseAtReturns`), which an exit by an exception does not reach;
+- a callee with a body is run, also when its body is opaque, and its postconditions are checked: the
+  `contract` hook (`Imperative.Calls.coreContract`) is not reached;
+- on leaving, the caller gets back the globals, then the outputs at the targets, each with the type
+  of the value its target held. -/
+instance : Imperative.Calls.CallProtocol CortexExpression IRCmd Hdr HostM where
+  enter fuel env _ n args := fun {_} k => do
+    let prog := (← read).prog
+    let p ← calleeProc n
+    let ins := Imperative.Calls.getInputExprs args
+    let lhs := CallArg.getLhs args
+    let some insV := Imperative.Calls.evalBoundedList fuel env.factory env.store.get ins
+      | throw .expressionDidNotEvaluate
+    if insV.length ≠ p.inputs.length then throw (.programCallInputArityMismatch n)
+    let some outs := Imperative.Calls.readVarList env.store.get (Sem.outOnlyLhs p lhs)
+      | throw (.programCallLhsUndefined n)
+    let gs := globalsOf prog p env.store
+    let σ₀ := (bindAll Store.empty gs).bindPositional (p.inputs.map Prod.fst) insV
+    let σ₀ := σ₀.bindPositional ((Sem.chosenOutputs p).map Prod.fst) outs
+    k σ₀.get
+  runBody step n body fac fuel σ₀ := do
+    let prog := (← read).prog
+    let p ← calleeProc n
+    match body with
+    | .cfg g _ =>
+      let held := (← getThe HostState).snaps.size
+      let finalCfg ← tryCatchThe StopReason
+        (runCFG prog (← read).arrays p step.toStore fuel (.atBlock g g.entry
+          { store := .ofStore σ₀, factory := fac }) (locateOutOfFuel := false))
+        fun e => do
+          HeapEffects.releaseSnapshots held
+          throwThe StopReason e
+      let .terminal ρ := finalCfg | throw (.programCallBodyExited n)
+      pure (Imperative.RStore.project σ₀ ρ.store.get)
+    | _ => throw (.unsupportedAbstractBody n)
+  contract := Imperative.Calls.coreContract
+  leave env _ n args σE := fun {_} k => do
+    let prog := (← read).prog
+    let p ← calleeProc n
+    let lhs := CallArg.getLhs args
+    let σG := bindAll env.store (globalsOf prog p (.ofStore σE))
+    let outNames := p.outputs.map Prod.fst
+    let some outs := Imperative.Calls.readVarList σE outNames | throw (.programCallOutputUndefinedOnReturn n)
+    if lhs.length ≠ outNames.length then throw (.programCallOutputArityMismatch n)
+    let some olds := Imperative.Calls.readVarList σG.get lhs | throw (.programCallLhsUndefined n)
+    if !Imperative.Calls.writeBackTyped (InterpLang.ops (P := CortexExpression)) env.factory olds outs then
+      throw .illTypedValue
+    k (σG.bindPositional lhs outs)
+
+/-- The stepper of the interpreter, over the array types and the callee table that the run's `HostCfg`
+holds. -/
+@[expose] def stepper : Imperative.StepCmdM CortexExpression IRCmd HostM :=
+  fun fuel env c => do
+    let cfg ← read
+    locatedAt (IRCmd.md c) (stepCmdWith (viewWith cfg.prog cfg.arrays) (fun c x => locatedAt (IRCmd.md c) x)
+      (fun n => (cfg.callees[n]?).map Thunk.get) .execute Imperative.defaultMaxCallDepth fuel env c)
+
 structure RunResult where
   final : Config
   trace : Trace
 
-/-- The functions an expression of `prog` may call: Core's, the floating-point ones, those of
-the program's datatypes and the program's own. The datatypes are registered by groups of mutually
-recursive ones (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them, so that
-the eliminator of a datatype has the same type in the checker and in the evaluator, and a datatype
-name declared twice is refused. -/
+/-- The datatype of the tags of references: one tag per class and array type of `prog`, and the
+tag of `noObject`. -/
+@[expose] def tagDt (prog : UnorderedProgram) : LDatatype Unit :=
+  let names := prog.composites.map (·.name) ++ (LowerComposites.arrayTypes prog).map LowerComposites.arrayTag
+  { name := LowerComposites.typeTagTy, typeArgs := []
+    constrs := (names ++ [noObjectTag]).map fun n => { name := ⟨LowerComposites.tagCtor n, ()⟩, args := [] }
+    constrs_ne := by simp }
+
+/-- The functions an expression of `prog` may call, as the interpreter evaluates it: Core's, the
+floating-point ones, the references (`$Composite`, with the tags `tagDt`), those of the program's
+datatypes and the program's own, with every reference type erased to `$Composite`, and those that
+the unspecified values apply (`withOpaqueValues`). The datatypes are registered by groups of
+mutually recursive ones (`Ordering.checkedDatatypeGroups`), as `TypeCheck.context` registers them,
+so that the eliminator of a datatype has the same type in the checker and in the evaluator, and a
+datatype name declared twice is refused. -/
 def programFactory (prog : UnorderedProgram) : Except Strata.Message LFactory := do
   let F ← Lambda.FactoryG.addFactory Core.Factory FloatFactory.factory
-  let gs ← (Ordering.checkedDatatypeGroups prog.datatypes).mapError Strata.Message.fromString
+  let erase := TypeCheck.eraseMono .lowered prog
+  let dts := [tagDt prog, LowerComposites.compositeDt] ++ prog.datatypes.map (mapDatatypeTys erase)
+  let gs ← (Ordering.checkedDatatypeGroups dts).mapError Strata.Message.fromString
   let F ← gs.foldlM (init := F) fun F g => do
     Lambda.FactoryG.addFactory F (← Lambda.genBlockFactory (T := Core.CoreLParams) g)
-  Lambda.FactoryG.addFactory F (Lambda.FactoryG.ofArray prog.functions.toArray)
+  Lambda.FactoryG.addFactory F
+    (Lambda.FactoryG.ofArray (prog.functions.map (TypeCheck.eraseFunc .lowered prog)).toArray)
 
 def isEntry (p : Procedure) : Bool :=
   match p.md.findElem Imperative.MetaData.interpretEntry with
   | some { value := .switch true, .. } => true
   | _ => false
 
-/-- The CFG an entry procedure runs: when `globalInit` is nonempty, the body's CFG with a fresh
-entry block in front, which runs the `globalInit` commands and then jumps to the body's entry;
-otherwise the body's CFG unchanged. -/
-@[expose] def entryCfg (prog : UnorderedProgram) (body : Body) :
+/-- The CFG an entry procedure runs: when `globalInit` is nonempty, the CFG of its body with a
+fresh entry block in front, which runs the `globalInit` commands and then jumps to the body's
+entry; otherwise the CFG of its body unchanged. -/
+@[expose] def entryCfg (prog : UnorderedProgram) (p : Procedure) (body : Body) :
     Imperative.DetCFG CortexExpression IRCmd :=
-  if prog.globalInit.isEmpty then body.cfg else
-    let entry := freshLabel "$globalsEntry" (body.cfg.blocks.map (·.1))
+  let g := frameCfg prog p body (entry := true)
+  if prog.globalInit.isEmpty then g else
+    let entry := freshLabel "$globalsEntry" (g.blocks.map (·.1))
     let initBlock : Cortex.LBlock :=
-      { cmds := prog.globalInit.map .cmd, transfer := .jump body.cfg.entry }
-    { entry := entry, blocks := (entry, initBlock) :: body.cfg.blocks }
+      { cmds := (prog.globalInit.flatMap (Sem.checkedBaseCmd prog (constrainedGlobals prog))).map
+          fun c => eraseIRCmd prog (witnessInit prog (constrainedGlobals prog) (.cmd c))
+        transfer := .jump g.entry }
+    { entry := entry, blocks := (entry, initBlock) :: g.blocks }
 
 /-- Start `p` as the program's entry: its frame has no caller to take the globals from, so
-the globals are defined by running `globalInit` first, in a block in front of the body. -/
+the globals are defined by running `globalInit` first, in a block in front of the body. An
+exception that no handler of the entry catches ends the run as one that is not declared: after
+the failed check that it is not uncaught. -/
 def startProc (prog : UnorderedProgram) (f : LFactory) (fuel : Nat) (p : Procedure) : HostM Config := do
-  -- Bound once for the run and passed to `stepperWith`, not through `stepper prog`, which is equal
-  -- but may recompute it at each step.
-  let arrays := LowerComposites.arrayTypes prog
   match p.body with
   | none => throwThe StopReason (.procedureWithoutBody p.name)
   | some body =>
-    let outs ← (p.outputs.map Prod.snd).mapM (chooseTyped f Store.empty)
+    let outs ← (p.outputs.map Prod.snd).mapM fun ty =>
+      chooseTyped f Store.empty (.forAll [] (TypeCheck.eraseMono .lowered prog
+        ((LTy.toMonoType? (ty : LTy)).getD .int)))
     let σ₀ := Store.empty.bindPositional (p.outputs.map Prod.fst) outs
-    let g := entryCfg prog body
-    runCFG (stepperWith prog arrays).toStore fuel (.atBlock g g.entry { store := σ₀, factory := f })
-
-def invariantsAsAsserts (b : Body) : Body :=
-  { b with
-    cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
-      let checks : List IRCmd := b.invariants.flatMap fun inv =>
-        if inv.header == l then
-          inv.invariants.zipIdx.map fun ((name, e), i) =>
-            .cmd (.check name e (inv.mds.getD i .empty))
-        else []
-      (l, { blk with cmds := checks ++ blk.cmds }) }
-    invariants := [] }
+    let g := entryCfg prog p body
+    runCFG prog (← read).arrays { p with throws := none } stepper.toStore fuel
+      (.atBlock g g.entry { store := σ₀, factory := f })
 
 /-- The functions of `prog` that a run may evaluate: those whose names the program uses outside
 its functions (`ProgramNames.usedOps`), and those that the body, an axiom, a precondition or the
@@ -833,6 +1117,19 @@ def usedFunctions (prog : UnorderedProgram) : Std.HashSet String :=
     | _, (_, seen) => seen
   go (callees.fold (fun k _ l => k + l.length) roots.length) (push roots ([], {}))
 
+/-- `b` with each loop invariant checked as a `check` at the start of its loop's header block, so that
+the run evaluates it as it evaluates an annotation. -/
+def invariantsAsAsserts (b : Body) : Body :=
+  { b with
+    cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+      let checks : List IRCmd := b.invariants.flatMap fun inv =>
+        if inv.header == l then
+          inv.invariants.zipIdx.map fun ((name, e), i) =>
+            .cmd (.check name e (inv.mds.getD i .empty))
+        else []
+      (l, { blk with cmds := checks ++ blk.cmds }) }
+    invariants := [] }
+
 /-- Whether `f` has an unspecified value at each argument, the same for the same arguments: it has no body, axiom,
 built-in evaluation or type parameter, is no constructor, and has a result type that `opaqueValueTy` admits. -/
 @[expose] def unspecifiedFunction (f : Lambda.LFunc Core.CoreLParams) : Bool :=
@@ -846,7 +1143,7 @@ def withOpaqueValues (prog : UnorderedProgram) : UnorderedProgram :=
   let used := usedFunctions prog
   let unspecified := (prog.functions.filter fun f => unspecifiedFunction f && used.contains f.name.name).map fun fn =>
     let fn := TypeCheck.eraseFunc .lowered prog fn
-    let body := opaqueValue fn.output fn.name.name (fn.inputs.map fun x => .read Core.coreLoc x.1 none)
+    let body := opaqueValue fn.output fn.name.name (fn.inputs.map fun x => (.read Core.coreLoc x.1 none, x.2))
     { fn with body := some body, attr := fn.attr.push .inline }
   let functions := prog.functions.map fun fn => (unspecified.find? (·.name == fn.name)).getD fn
   let keys := unspecified.map fun fn =>
@@ -860,38 +1157,16 @@ def withOpaqueValues (prog : UnorderedProgram) : UnorderedProgram :=
 def hasOpaqueValues (prog : UnorderedProgram) : Bool :=
   prog.functions.any (·.name.name.startsWith (opaqueKeys ""))
 
-/-- `b` with the condition of each jump set, right before the jump, to a fresh variable that a new entry block
-declares. The step of a command stops the run where it uses an unspecified value (`stopAtUnspecified`); a jump's
-does not, and Core's call rule takes a callee's jumps itself. A condition that is a variable or a literal stays: a
-variable holds a value, and no unspecified value is a Boolean (`opaqueValueTy`). -/
-def hoistJumpConditions (b : Body) : Body :=
-  let hoisted : Imperative.TransferCmd Label CortexExpression → Bool
-    | .condGoto (.read ..) .. | .condGoto (.const ..) .. | .finish _ | .nondetGoto .. => false
-    | .condGoto .. => true
-  let cond (i : Nat) := s!"$jumpCond{i}"
-  let blocks := b.cfg.blocks.zipIdx.map fun ((l, blk), i) => match blk.transfer with
-    | .condGoto e lt lf md =>
-      if hoisted blk.transfer then
-        (l, { blk with cmds := blk.cmds ++ [.cmd (.set (.var ⟨cond i, ()⟩) (.det e) md)],
-                       transfer := .condGoto (mkFvar (cond i)) lt lf md })
-      else (l, blk)
-    | _ => (l, blk)
-  let decls := b.cfg.blocks.zipIdx.filterMap fun ((_, blk), i) =>
-    if hoisted blk.transfer then some (IRCmd.cmd (.init ⟨cond i, ()⟩ (.forAll [] .bool) .nondet .empty)) else none
-  if decls.isEmpty then b else
-    let entry := freshLabel "$jumpConds" (b.cfg.blocks.map (·.1))
-    { b with cfg := { entry, blocks := (entry, { cmds := decls, transfer := .jump b.cfg.entry }) :: blocks } }
-
 /-! ## Time binders
 
-The run evaluates an annotation (an `assert`, an `assume`, a `cover`, and a loop invariant, which
-the run checks as an `assert`) after `lowerStamps` hoists the reads of locations that are not
+The run evaluates an annotation (an `assert`, a `check`, an `assume`, a `cover`, and a loop invariant,
+which the run checks as a `check`) after `lowerStamps` hoists the reads of locations that are not
 variables, and of variables bound to a time stamp other than `current`, into commands in front of
 it: a read of a field or an element of the current heap is a heap command; a read bound to a stamp
 `t` other than `current` reads into a target `atTarget l i`, where `l` is the label of the state
-that `t` reads (`stampLabel?`), and `extCmd` runs it on the state recorded under `l`. The body
+that `t` reads (`stampLabel?`), and `extCmdWith` runs it on the state recorded under `l`. The body
 records its entry state under `entryLabel` with a `snapshot` at its start, and its custom
-snapshots as the program's `snapshot` commands do. An `assert` or an `assume` of `c ==> e`,
+snapshots as the program's `snapshot` commands do. An `assert`, a `check` or an `assume` of `c ==> e`,
 `c && e`, `c || e`, `!(c && e)` or `ite c e e'` whose later operands read the state is a branch
 on `c` (`guarded?`): each branch checks its side, with the reads of that side hoisted in it, so a
 read under a guard that does not hold is not evaluated. Any other hoisted read is evaluated
@@ -1265,39 +1540,6 @@ def stampLeft? (prog : UnorderedProgram) : Option (String × String) :=
       else none
     kind?.map (p.name, ·)
 
-def lower (prog : UnorderedProgram) : Except String UnorderedProgram := do
-  let prog := lowerStamps <|
-    prog.mapProcedures fun p => { p with body := p.body.map invariantsAsAsserts }
-  if let some (p, kind) := stampLeft? prog then
-    throw s!"procedure {p}: a time binder in {kind}, which the run does not evaluate"
-  let typed ← match ← runPasses (sharedPasses true ++ interpreterPasses) (.unordered prog) with
-    | .unordered p => pure p
-    | .ordered _ => throw "the shared passes gave an ordered program"
-  let prog := withOpaqueValues typed
-  let prog ← (LowerCTE.runTests true true prog).mapError (s!"LowerCTE: {·}")
-  let prog ← (InoutArgs.run prog).mapError (s!"InoutArgs: {·}")
-  let prog := eraseArrays prog
-  if !hasOpaqueValues prog then return prog
-  return prog.mapProcedures fun p => { p with body := p.body.map hoistJumpConditions }
-
-/-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
-a reference type (a class, a `$Any…` type or an array type, `TypeCheck.eraseMono`). The lowering
-rewrites the `$Any…` types of a function's signature to `$Composite` (`LowerCompositesRef`,
-`ConcretizeRef`), but keeps its class and array types, which the lowered program's references,
-values of `$Composite`, do not have. The signature of a function over a `$Any…` type does
-type-check after that rewrite, and the refusal covers it too: it refuses every type that erases
-to one that mentions `$Composite`, which is wider than the typing reason. A function that no run
-evaluates is not refused, nor is one whose value is unspecified (`unspecifiedFunction`): `withOpaqueValues`
-erases its signature. -/
-def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
-  let used := usedFunctions prog
-  (prog.functions.filter fun f => used.contains f.name.name && !unspecifiedFunction f).forM fun f =>
-    (f.inputs.map (·.2) ++ [f.output]).forM fun t =>
-      if (TypeCheck.eraseMono .lowered prog t).getTyConstructors.contains TypeCheck.Form.lowered.ref
-      then throw s!"function {f.name.name}: the interpreter does not run a function over the \
-        reference type {Std.format t}"
-      else pure ()
-
 /-- The body `b` with, when it records its entry state (`snapshot entryLabel`), a
 `snapshot releaseLabel` at the end of each block that returns, which drops the records of the
 body and of the calls it made: nothing reads them after the return. So a run holds the records of
@@ -1309,44 +1551,147 @@ def releaseAtReturns (b : Body) : Body :=
     | .finish _ => (l, { blk with cmds := blk.cmds ++ [.snapshot releaseLabel .empty] })
     | _ => (l, blk) } }
 
-/-- `prog` lowered for a run (`lower`) and type-checked, with the records of the entry state
-released at each return (`releaseAtReturns`), after the type checker, which allows one snapshot
-per label. -/
-def prepare (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
-  (refuseRefFunctions prog).mapError StopReason.typeError
-  let prog ← (lower prog).mapError StopReason.lowering
-  let prog ← (TypeCheck.run .lowered prog).mapError StopReason.typeError
-  let prog := prog.mapProcedures fun p => { p with body := p.body.map releaseAtReturns }
-  unless Concretized.check prog do
-    throw (.invalidDatatypes "the lowered program does not declare $Composite with $MkComposite, \
-      and $TypeTag with a tag for each class and array type and for $NoObject")
-  return prog
+/-- The refusal of a function that a run may evaluate (`usedFunctions`) whose input or output has
+a reference type: the interpreter's references are values of `$Composite`, which the function's
+signature does not take. A function whose value is unspecified (`unspecifiedFunction`) is not refused:
+`withOpaqueValues` erases its signature. -/
+def refuseRefFunctions (prog : UnorderedProgram) : Except String Unit :=
+  let used := usedFunctions prog
+  (prog.functions.filter fun f => used.contains f.name.name && !unspecifiedFunction f).forM fun f =>
+    (f.inputs.map (·.2) ++ [f.output]).forM fun t =>
+      if (TypeCheck.eraseMono .lowered prog t).getTyConstructors.contains TypeCheck.Form.lowered.ref
+      then throw s!"function {f.name.name}: the interpreter does not run a function over the \
+        reference type {Std.format t}"
+      else pure ()
+
+/-- The refusal of a procedure with a body that, itself or through its callees, writes a global
+outside its `modifies` clause (`LowerGlobals.effects`). -/
+def checkModifies (prog : UnorderedProgram) : Except String Unit := do
+  let eff := LowerGlobals.effects prog
+  if let some p := prog.procedures.find? fun p =>
+      p.body.isSome && ((eff.getD p.name {}).writes.any fun g => !(p.modifiesOf [g]).contains g) then
+    throw s!"'{p.name}' writes a global outside its modifies clause"
+
+/-- The refusal of a call of an entry procedure, which has no caller to take the globals from. -/
+def checkEntriesNotCalled (prog : UnorderedProgram) : Except String Unit :=
+  let entries := (prog.procedures.filter isEntry).map (·.name)
+  let called := prog.procedures.findSome? fun pr => pr.body.bind fun b =>
+    b.cfg.blocks.findSome? fun (_, blk) => blk.cmds.findSome? fun c =>
+      (c.callees prog).find? entries.contains
+  match called with
+  | some q => .error s!"call of '{q}': entry procedures cannot be called"
+  | none => .ok ()
+
+/-- The refusal of a procedure with an inferred `throws` clause (`Procedure.throwsInferred`) and no body:
+there is nothing to infer from, so the type must be declared. -/
+def checkInferredHaveBodies (prog : UnorderedProgram) : Except String Unit :=
+  match prog.procedures.find? fun p => p.throwsInferred && p.body.isNone with
+  | some p => .error s!"cannot infer the `throws` type of procedure '{p.name}': it has no body. Declare the `throws` type instead."
+  | none => .ok ()
+
+/-- `TypeCheck.run` without its checks of time binders and of state-reading functions (`timeBindCheck`,
+`timeTypeCheck`): the run lowers the time binders it evaluates (`lowerStamps`) before it type checks, and a constraint
+may read the globals (`Form.globalsInConstraints`), which the elaboration of a constraint that `timeTypeCheck` types
+does not bind. -/
+def typeCheckRun (F : TypeCheck.Form) (prog : UnorderedProgram) : Except String UnorderedProgram := do
+  let C ← TypeCheck.context F prog
+  TypeCheck.checkStateFuncs F prog C
+  let tysG ← prog.globals.foldlM (init := ({} : TypeCheck.Tys)) fun acc (x, t) => do
+    TypeCheck.bindTys acc x (← TypeCheck.eraseTy F prog t)
+  let globalInit ← prog.globalInit.mapM (TypeCheck.checkBaseCmd F prog C tysG)
+  let constrained ← prog.constrained.mapM
+    (TypeCheck.checkConstrained F prog C (globals := TypeCheck.constraintGlobals F prog))
+  let functions ← prog.functions.mapM fun f => do
+    let Γ := f.inputs.map fun (x, t) => ((⟨x.name, ()⟩ : Core.Expression.Ident), TypeCheck.eraseMono F prog t)
+    let body ← f.body.mapM fun b => ((TypeCheck.annotate F prog C Γ (LocExpr.ofCore b)
+      (some (TypeCheck.eraseMono F prog f.output))).bind LocExpr.toCore).mapError
+      fun e => s!"function {f.name.name}: {e}"
+    return { f with body }
+  let procedures ← prog.procedures.mapM fun p =>
+    (TypeCheck.checkProcedure F prog C p).mapError fun e => s!"procedure {p.name}: {e}"
+  return { prog with globalInit, constrained, functions, procedures }
+
+/-- The checks a program passes before it runs: no function a run evaluates is over a reference
+type (`refuseRefFunctions`), no procedure writes a global outside its `modifies` clause
+(`checkModifies`), no procedure calls an entry procedure (`checkEntriesNotCalled`), no procedure with an
+inferred `throws` clause lacks a body (`checkInferredHaveBodies`), and the program
+type checks (`typeCheckRun`), which annotates its operators with their types, as the evaluator needs them; a
+constraint may read the globals. The program it gives is the annotated one, in which the annotations of the bodies and
+the postconditions with time binders are lowered (`lowerStamps`), after the loop invariants are made asserts
+(`invariantsAsAsserts`), and a time binder that `lowerStamps` leaves is refused (`stampLeft?`), as is a
+state-reading function, which only the route to Core lowers (`HeapExplicit.lowerStateFuncs`). -/
+def checkProgram (prog : UnorderedProgram) : Except StopReason UnorderedProgram := do
+  if !prog.stateFunctions.isEmpty then
+    throw (.lowering "the program has a state-reading function, which only the route to Core lowers")
+  let prog := lowerStamps (prog.mapProcedures fun p => { p with body := p.body.map invariantsAsAsserts })
+  if let some (p, kind) := stampLeft? prog then
+    throw (.lowering s!"procedure {p}: a time binder in {kind}, which the run does not evaluate")
+  (refuseRefFunctions prog *> checkModifies prog *> checkEntriesNotCalled prog *>
+    checkInferredHaveBodies prog *>
+    typeCheckRun { TypeCheck.Form.source with globalsInConstraints := true } prog).mapError
+    StopReason.typeError
+
+/-- A program ready to run entry procedures: the checked and lowered one (`checkProgram`), in which the `throws` clause
+of a procedure that marks it inferred (`Procedure.throwsInferred`) is the type of the exceptions it lets escape
+(`inferThrows`), and which has the functions of its unspecified values (`withOpaqueValues`) and releases the records of
+its entry state at each return (`releaseAtReturns`); its factory, or why it has none, which stops only the entry
+procedures that run (`StopReason.invalidDatatypes`); and the oracle of the unspecified values. -/
+structure Prepared where
+  prog : UnorderedProgram
+  factory : Except StopReason LFactory
+  oracle : Oracle
+  /-- The array types of `prog` (`LowerComposites.arrayTypes`), which a run reads rather than computes. -/
+  arrays : List LMonoTy
+  /-- The callees of `prog` (`calleeTable`), each framed once, when a call first enters it, for all the runs. -/
+  callees : Std.HashMap String (Thunk IProcedure)
+
+/-- The configuration of a run of a prepared program. -/
+def Prepared.hostCfg (pre : Prepared) : HostCfg :=
+  { prog := pre.prog, oracle := pre.oracle, arrays := pre.arrays, callees := pre.callees }
+
+/-- The program `prog` checked and lowered once (`checkProgram`), which annotates its operators with their types, as the
+evaluator needs them, and lowers its time binders, and in which a procedure whose `throws` clause is marked inferred
+gets the type of the exceptions it lets escape (`inferThrows`), so that they reach the caller's handlers. The records
+of the entry state are released at each return (`releaseAtReturns`), after the type checker, which allows one snapshot
+per label, and the program gets the functions of its unspecified values (`withOpaqueValues`). Nothing else of it is
+lowered. The error is the one `checkProgram` gives. It is the preparation that `runPrepared` runs each entry
+procedure from, so that a program with many entry procedures is checked once. -/
+def prepare (prog : UnorderedProgram) : Except StopReason Prepared := do
+  let prog := inferThrows (← checkProgram prog)
+  let prog := (withOpaqueValues prog).mapProcedures fun p => { p with body := p.body.map releaseAtReturns }
+  let form : TypeCheck.Form := { TypeCheck.Form.lowered with declareRef := true, eraseDecls := true }
+  let oracle : Oracle := match TypeCheck.context form prog with
+    | .ok C => fun lf ty n => (defaultValue prog lf ty n).map fun v =>
+        (TypeCheck.annotate form prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
+    | .error _ => defaultValue prog
+  return { prog, oracle, arrays := LowerComposites.arrayTypes prog, callees := calleeTable prog
+           factory := (programFactory prog).mapError fun e => .invalidDatatypes e.message }
 
 /-- Run `name` of a prepared program as its entry: how the run ended, and the trace up to there, also when a stop
-ended it. -/
-def runPreparedTraced (prog : UnorderedProgram) (fuel : Nat) (name : ProcName) : Except StopReason Config × Trace :=
-  match prog.findProcedure? name with
+ended it. A name that is no procedure, or the name of one without a body, ends it on `procedureWithoutBody`. -/
+def runPrepared (pre : Prepared) (fuel : Nat) (name : ProcName) : Except StopReason Config × Trace :=
+  match pre.prog.findProcedure? name with
   | none => (.error (.procedureWithoutBody name), [])
   | some p =>
     if p.body.isNone then (.error (.procedureWithoutBody p.name), []) else
-    match programFactory prog with
-    | .error e => (.error (.invalidDatatypes e.message), [])
+    match pre.factory with
+    | .error e => (.error e, [])
     | .ok lf =>
-      let oracle : Oracle := match TypeCheck.context .lowered prog with
-        | .ok C => fun lf ty n => (defaultValue prog lf ty n).map fun v =>
-            (TypeCheck.annotate .lowered prog C [] v (LTy.toMonoType? (ty : LTy))).toOption.getD v
-        | .error _ => defaultValue prog
-      let (r, st) := (((startProc prog lf fuel p).run oracle).run).run {}
+      let (r, st) := (((startProc pre.prog lf fuel p).run pre.hostCfg).run).run {}
       (r, st.trace.toList)
 
-def runPrepared (prog : UnorderedProgram) (fuel : Nat) (name : ProcName) : Except StopReason RunResult :=
-  match runPreparedTraced prog fuel name with
+/-- Run `name` of `prog` as its entry: how the run ended, and the trace up to there, also when a
+stop ended it. The program is prepared first (`prepare`). To run several entry procedures of one program,
+prepare it once and use `runPrepared`. -/
+def runTraced (prog : UnorderedProgram) (fuel : Nat) (name : ProcName) : Except StopReason Config × Trace :=
+  match prepare prog with
+  | .error e => (.error e, [])
+  | .ok pre => runPrepared pre fuel name
+
+def runEntry (prog : UnorderedProgram) (fuel : Nat) (p : Procedure) : Except StopReason RunResult :=
+  match runTraced prog fuel p.name with
   | (.ok c, trace) => .ok { final := c, trace }
   | (.error e, _) => .error e
-
-def runEntry (prog : UnorderedProgram) (fuel : Nat) (p : Procedure) : Except StopReason RunResult := do
-  if p.body.isNone then throw (.procedureWithoutBody p.name)
-  runPrepared (← prepare prog) fuel p.name
 
 def evalsTo (a : EventArg) (b : Bool) : Bool :=
   match InterpLang.boundedEval (P := CortexExpression) exprFuel a.factory a.store a.expr with

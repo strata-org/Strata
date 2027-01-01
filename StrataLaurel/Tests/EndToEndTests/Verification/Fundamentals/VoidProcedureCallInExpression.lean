@@ -117,6 +117,7 @@ procedure useTransparent(x: int)
 {
   check transparentWithVoidCall(x) == 3
 };
+// current cortex-verify: extra L26 error: assertion could not be proved
 #end
 
 /-! ### A call whose result is unused is simply dropped
@@ -146,6 +147,7 @@ procedure useDiscardsTheResult(x: int)
 {
   check discardsTheResult(x) == 3
 };
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end
 
 /-! The state a callee writes is threaded through its signature as a hidden inout
@@ -187,6 +189,7 @@ procedure heapWriteInEnsures(c: C) returns (r: int)
   ensures { bump(c); r == 0 }
 //          ^^^^ error: calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions
 { r := 0 };
+// current cortex-verify: fails Laurel resolution failed: [calls to global-writing procedure 'bump' are not yet supported in contracts, loop conditions, loop annotations, quantifiers, or old expressions]
 #end
 
 /-! A write to an ordinary file-scope global is threaded by the same mechanism, even though
@@ -300,6 +303,7 @@ procedure callerSeesOnlyTheCondition(x: int)
   var r: int := callInEnsures(x);
   check r == 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support assert should have been stripped from the function copy by the transparency pass, Cortex does not support call should have been rewritten to functional form by the transparency pass]
 #end
 
 /-! And the hint discharges a *following call's precondition* inside the contract — the
@@ -350,6 +354,7 @@ procedure requiresWithoutTheHint(x: int) returns (r: int)
 {
   r := 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'needsPositive' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'needsPositive' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'needsPositive' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'needsPositive' in a contract has no pure form: its body is not a single returned expression]
 #end
 
 /-! ### A hint before a loop, and why one inside an invariant does nothing
@@ -429,4 +434,5 @@ procedure obligationCheckedInInvariant(x: int)
     i := i + 1
   }
 };
+// current cortex-verify: missing L52 error: precondition could not be proved
 #end

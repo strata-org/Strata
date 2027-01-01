@@ -55,4 +55,6 @@ procedure testMutualRecursion()
   var xs: IntList := Cons(1, Cons(2, Nil()));
   check listLenEven(xs) == true
 };
+// current cortex-verify: extra L18 error: assertion could not be proved
+// current cortex-verify: extra L39 error: assertion could not be proved
 #end

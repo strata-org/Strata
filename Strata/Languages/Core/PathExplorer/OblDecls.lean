@@ -91,14 +91,14 @@ public structure TreeVarsOK (r : Result) (ss : List Statement)
     (∀ e ∈ stmtsCollect (fun e => [e]) (fun _ => []) ss, ∀ p ∈ LExpr.freeVars e, Good p) ∧
     ∀ d, TreeDef r.nodes d → ∀ p ∈ LExpr.freeVars d.sym, Good p
 
-/-- **The declarations of the obligation procedure suit its tree.** For a run whose tree is
-    shaped without merged continuations, with an empty root start, and typed (`RunTyped`), and
-    axioms without free variables, the obligation procedure's statements (the axioms' `assume`s
-    and the tree program, then one block per check no path reached) are declared by
-    `blockVarDecls pn` at the names `vars` that `obligationVars` finds, and those suit the tree for
-    the names of its definitions (`OblDeclsOK`) under every factory, and meet `TreeVarsOK`. -/
+/-- **The declarations of the obligation procedure suit its tree.** For a run whose tree is shaped,
+    with an empty root start, and typed (`RunTyped`), and axioms without free variables, the
+    obligation procedure's statements (the axioms' `assume`s and the tree program, then one block
+    per check no path reached) are declared by `blockVarDecls pn` at the names `vars` that
+    `obligationVars` finds, and those suit the tree for the names of its definitions (`OblDeclsOK`)
+    under every factory, and meet `TreeVarsOK`. -/
 public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
-    (hts : TreeShaped r.nodes) (hnc : NoCont r.nodes)
+    (hts : TreeShaped r.nodes)
     (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) :
@@ -109,7 +109,7 @@ public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
         symExecRestBlocks axioms r).flatten vars ∧
       ∀ M : Expression.Factory, OblDeclsOK (TreeD r.nodes) M r vars := by
   obtain ⟨G, Dg, N, hpts, -, hdg, hkf, hdead⟩ := hty
-  obtain ⟨hwr, hchk⟩ := treeStmts_writes hts hnc
+  obtain ⟨hwr, hchk⟩ := treeStmts_writes hts
   let axA : List Statement := axioms.map (fun (l, e, md) => Statement.assume l e md)
   let rest := symExecRestBlocks axioms r
   let ss := ((axA ++ r.treeStmts) :: rest).flatten
@@ -117,7 +117,7 @@ public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
   have haxA :
       axA = (axioms.map (fun a => CmdExt.cmd (Cmd.assume a.1 a.2.1 a.2.2))).map Stmt.cmd := by
     simp only [axA, List.map_map]; rfl
-  have hflatT := (nodeStmts_sound r hnc r.nodes.size 0 ([], [])).1
+  have hflatT := (nodeStmts_sound r r.nodes.size 0 ([], [])).1
   have hflat : FlatStmts ss := by
     rw [hss]
     refine ((haxA ▸ FlatStmts.cmds _).append (treeStmts_eq r ▸ hflatT)).append ?_
@@ -192,9 +192,9 @@ public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
         subst he
         rw [hcl a ha] at hp; cases hp
       · rw [treeStmts_eq] at hc
-        rcases (nodeStmts_sound r hnc r.nodes.size 0 ([], [])).2 c hc with
+        rcases (nodeStmts_sound r r.nodes.size 0 ([], [])).2 c hc with
           ⟨Y, hY, a, b, hcY⟩ | ⟨j, n, o, hn, ho, rfl⟩ | rfl
-        · rcases hY with ⟨i, n, o, hi, ho, rfl⟩ | ⟨i, n, p, hi, -, rfl⟩
+        · rcases hY with ⟨i, n, o, hi, ho, rfl⟩ | ⟨i, n, hi, -, rfl⟩
           · exact hentry i n o.snap hi (Or.inr ⟨o, ho, rfl⟩) a b c hcY
           · exact hentry i n n.startSnap hi (Or.inl rfl) a b c hcY
         · refine ⟨fun e he p hp => ?_, fun x hx => by
@@ -256,8 +256,8 @@ public theorem tree_blockVarDecls {pre : String} {r : Result} (pn : String)
         | none =>
           rcases hts.roots i n hi hp with rfl | ⟨j, nj, hj, hc⟩
           · rw [show n.startDefs = [] from congrArg Prod.snd (hroot n hi)] at hd; cases hd
-          · rw [hnc j nj hj] at hc; cases hc
-        | some p => exact ⟨n.startSnap, Or.inr ⟨i, n, p, hi, hp, rfl⟩, hd⟩
+          · exact ⟨n.startSnap, Or.inr ⟨i, n, hi, .inr ⟨j, nj, hj, hc⟩, rfl⟩, hd⟩
+        | some p => exact ⟨n.startSnap, Or.inr ⟨i, n, hi, .inl ⟨p, hp⟩, rfl⟩, hd⟩
       · exact ⟨o.snap, Or.inl ⟨i, n, o, hi, ho, rfl⟩, hd⟩
     obtain ⟨Y, hY, hdY⟩ := hY
     unfold Def.symName? at hx

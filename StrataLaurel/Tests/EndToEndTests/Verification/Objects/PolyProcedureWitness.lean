@@ -45,6 +45,7 @@ procedure bad<T>(b: Box<T>) returns (r: int)
 //        ^^^^^^ error: postcondition does not hold
 { r := 1 };
 procedure main() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end
 
 -- CONTROL: a TRUE contract on an uncalled procedure must still verify. Without this, a witness
@@ -55,6 +56,7 @@ program Laurel;
 composite Box<T> { var val: T }
 procedure good<T>(b: Box<T>) returns (r: int) opaque ensures r == 0 { r := 0 };
 procedure main() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end
 
 -- The body reads a FRESH box rather than the parameter, so `ensures r == b#val` is false. Pins
@@ -69,6 +71,7 @@ procedure rd<T>(b: Box<T>) returns (r: T)
 //        ^^^^^^^^^^ error: postcondition does not hold
 { var t: Box<T> := new Box<T>; r := t#val };
 procedure main() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## The witness sort is NOT a singleton
@@ -89,6 +92,7 @@ procedure f<T>(a: Box<T>, b: Box<T>) returns (r: int)
 //        ^^^^^^^^^^^^^^ error: postcondition does not hold
 { r := 0 };
 procedure main() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A witness is emitted exactly for the uncalled procedures
@@ -119,6 +123,7 @@ procedure callsOnlyUsed()
   var got: int := used(bx);
   check got == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Distinct uncalled procedures get distinct obligations
@@ -147,4 +152,5 @@ procedure b3<T>(b: Box<T>) returns (r: int)
 //        ^^^^^^ error: postcondition does not hold
 { r := 0 };
 procedure main() opaque { check 1 == 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end

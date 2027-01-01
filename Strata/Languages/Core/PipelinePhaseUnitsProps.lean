@@ -26,6 +26,8 @@ import all Strata.Transform.FilterProcedures
 import all Strata.Transform.CoreTransform
 import all Strata.Transform.CallElim
 public import Strata.Transform.CallElimPhase
+public import Strata.Transform.DesugarAsserts
+import all Strata.Transform.DesugarAsserts
 import all Strata.Transform.CallElimPhase
 public import Strata.Transform.CFGLoopElim
 import all Strata.Transform.CFGLoopElim
@@ -852,6 +854,27 @@ theorem eraseAscriptionsPhase_procNamesUnique {p p' : Program}
     p'.ProcNamesUnique :=
   procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
     (eraseAscriptionsPhase_procNames p)) hu
+
+/-- A successful run of the desugaring of `assert`s keeps the procedure name at every position
+    of the declarations: it rewrites procedure bodies only. -/
+private theorem desugarAssertsPhase_procNames (p : Program) :
+    Post (desugarAssertsPipelinePhase.transform p)
+      (fun r => r.2.decls.map Decl.procName? = p.decls.map Decl.procName?) := by
+  simp only [desugarAssertsPipelinePhase, desugarAssertsTransform]
+  split
+  · exact .pure rfl
+  · refine .pure ?_
+    simp only [Program.desugarAsserts, List.map_map]
+    congr 1
+    funext d
+    cases d <;> rfl
+
+/-- The desugaring of `assert`s keeps procedure names unique (`Program.ProcNamesUnique`). -/
+theorem desugarAssertsPhase_procNamesUnique {p p' : Program}
+    (hp : desugarAssertsPipelinePhase.Produces p p') (hu : p.ProcNamesUnique) :
+    p'.ProcNamesUnique :=
+  procNamesUnique_of_map (hp.of_post (Q := fun q => q.decls.map Decl.procName? = _)
+    (desugarAssertsPhase_procNames p)) hu
 
 /-! ## `callElim` -/
 

@@ -22,7 +22,6 @@ public import Strata.Languages.Cortex.ConcretizeHeapApi
 public import Strata.Transform.HeapLowering.ConcreteSource
 public import Strata.Languages.Core.DDMTransform.ASTtoCST
 public import Strata.Languages.Cortex.LowerGlobals
-public import Strata.Languages.Cortex.FieldCasts
 public import Strata.Languages.Cortex.InoutArgs
 public import Strata.Languages.Cortex.Ordering
 public import Strata.Languages.Cortex.CopyAssignedInputs
@@ -38,10 +37,13 @@ namespace Cortex
 
 public section
 
+/-- The type that `p` lets escape, the join of its declared `throws` and of the exceptions that its body raises
+and does not catch: those it throws, and those that the procedures it calls throw according to `throwing`.
+A virtual call is not followed: it may dispatch to code outside the program. -/
 def thrownType (prog : UnorderedProgram) (p : Procedure) (throwing : Std.HashMap String TypeName) :
     Option TypeName :=
   match p.body with
-  | none => none
+  | none => p.throws
   | some b =>
     let declared : Std.HashMap String TypeName := b.cfg.blocks.foldl (init := {}) fun m (_, blk) =>
       blk.cmds.foldl (init := m) fun m c => match c with
@@ -56,26 +58,27 @@ def thrownType (prog : UnorderedProgram) (p : Procedure) (throwing : Std.HashMap
       | .throw _ _ => some LowerExceptions.anyExnName
       | .call _ q _ _ => throwing.get? q
       | _ => none
-    let tys := b.cfg.blocks.flatMap fun (l, blk) => blk.cmds.filterMap fun c =>
+    let tys := p.throws.toList ++ b.cfg.blocks.flatMap fun (l, blk) => blk.cmds.filterMap fun c =>
       (raised c).filter (escapes l)
     match tys with
     | [] => none
     | _ => some ((tys.find? fun t => tys.all (prog.isSubtype · t)).getD LowerExceptions.anyExnName)
 
+/-- `prog` with the `throws` clause of each procedure that marks it inferred (`Procedure.throwsInferred`)
+set to the type that it lets escape (`thrownType`), as a fixpoint over calls. A procedure without the
+mark keeps its `throws`. The mark stays, so the result is stable under another inference. -/
 def inferThrows (prog : UnorderedProgram) : UnorderedProgram := Id.run do
   let mut procs := prog.procedures
-  let declared := (prog.procedures.filter (·.throws.isSome)).map (·.name)
   for _ in [0:procs.length * (prog.composites.length + 2) + 1] do
     let throwing : Std.HashMap String TypeName := procs.foldl (init := {}) fun m p =>
       match p.throws with
       | some t => m.insert p.name t
       | none => m
-    let next := procs.map fun p => if declared.contains p.name then p else { p with throws := thrownType prog p throwing }
+    let next := procs.map fun p =>
+      if p.throwsInferred then { p with throws := thrownType prog p throwing } else p
     if next.all (fun p => procs.any fun q => q.name == p.name && q.throws == p.throws) then break
     procs := next
   return { prog with procedures := procs }
-
-def inferThrowsPass : Pass := Pass.onUnordered "InferThrows" fun p => .ok (inferThrows p)
 
 def entriesDoNotThrow : Pass := Pass.onUnordered "EntriesDoNotThrow" fun p =>
   .ok (p.mapProcedures fun q => if LowerGlobals.isEntry q then { q with throws := none } else q)
@@ -89,30 +92,12 @@ def entriesNotCalled : Pass := Pass.onUnordered "EntriesNotCalled" fun p =>
   | some q => .error s!"call of '{q}': entry procedures cannot be called"
   | none => .ok p
 
-/-- The first of the passes that both the route to Core and the Cortex interpreter run: the
-ones before the composite lowering. With `inferThrows`, the procedures that throw without
-declaring it first get a `throws` type; only the interpreter does this. -/
-def sharedFrontPasses (inferThrows : Bool) : List Pass :=
-  [entriesNotCalled, LowerDispatch.pass] ++ (if inferThrows then [inferThrowsPass] else []) ++
-  [entriesDoNotThrow, LowerExceptions.pass, PruneUnreachable.pass]
-
-/-- The composite lowering that the Cortex interpreter runs (`sharedPasses`). -/
-def sharedCompositePasses : List Pass := [LowerCompositesRef.pass, ConcretizeRef.pass]
-
-/-- The passes that the Cortex interpreter runs first: they lower the Cortex features that Core
-does not have to Core commands and calls. -/
-def sharedPasses (inferThrows : Bool) : List Pass :=
-  sharedFrontPasses inferThrows ++ sharedCompositePasses
-
-/-- The passes the Cortex interpreter runs after `sharedPasses true`, before LowerCTE: a `new` with
-initializers split into its allocation and its field writes (`splitNewPass`), the casts
-after field and element reads, and the typed temporaries before writes (`FieldCasts`), the witnesses
-of the constrained fields of a new object or array (`witnessWritesPass`), the admission of
-`noObject` (`noObjectPass`), then the globals. The interpreter runs the heap commands on the heap in
-its state. -/
-def interpreterPasses : List Pass :=
-  [splitNewPass, Pass.onUnordered "FieldCasts" FieldCasts.run, witnessWritesPass, noObjectPass,
-    LowerGlobals.pass]
+/-- The passes that the routes to Core run first, before the composite lowering: they lower the
+Cortex features that Core does not have, exceptions and virtual calls, to Core commands and
+calls. -/
+def frontPasses : List Pass :=
+  [entriesNotCalled, LowerDispatch.pass, entriesDoNotThrow, LowerExceptions.pass,
+    PruneUnreachable.pass]
 
 /-- The Cortex type checker as a pass, on Cortex before the composite lowering
 (`TypeCheck.Form.source`): it refuses a variable declared at two types, and annotates each
@@ -444,9 +429,8 @@ reaches included. -/
 /-- The labels the entry of a body reaches: through the jumps of its blocks, and from a block to
 the target of each handler that covers it. -/
 def _root_.Cortex.Body.reachedLabels (b : Body) : Std.HashSet Label :=
-  let succs := CFG.succMapWith id (b.cfg.blocks.map fun (l, blk) =>
-    (l, blk.transfer.targets ++ (b.handlers.filter (·.covered.contains l)).map (·.target)))
-  (CFG.reachableSetFromSuccsWith succs b.cfg.blocks.length b.cfg.entry).insert b.cfg.entry
+  (CFG.reachableSetFromSuccsWith b.succsWithHandlers b.cfg.blocks.length b.cfg.entry).insert
+    b.cfg.entry
 
 /-- The variables that an `init` declares only in blocks the entry of their body does not reach
 (`Body.reachedLabels`). -/
@@ -605,7 +589,7 @@ private def loweringFrontPasses : List Pass :=
   [reservedNamesPass, internalNamesPass, ExposeRef.apiNamesPass, copyNamesPass, boxNamesPass,
     constrainedTypesPass, quantRangesPass, groundAnnotsPass, checkerInputsPass, typeCheckPass,
     EntryReads.pass] ++
-    sharedFrontPasses false ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
+    frontPasses ++ [LowerCompositesRef.heapApiPass, HeapExplicit.pass,
       HeapExplicit.heapInitFirst, LowerOld.pass, LowerOld.snapshotsPass]
 
 /-- The redex `(λ ($h : Heap). g) h` of the range of a binder whose constraint reads the heap
@@ -632,22 +616,13 @@ def constraintReadsPass : Pass := Pass.onUnordered "ConstraintReads" fun Γ =>
   let Γ'' := Γ'.mapExprs contract
   .ok { Γ'' with functions := Γ''.functions.map (mapFunctionExprs (viaLoc contract)) }
 
-/-- On the route over the heap API, the tag of each new array named as the heap API's vocabulary
-names it (`LowerCompositesRef.heapApiVocab`). `HeapExplicit` gives a new array of `e` the tag
-`Sem.arrayTagName e`, and the vocabulary declares the tag of the final element type
-(`LowerCompositesRef.heapApiElemTy`): the arrays of `NullableRef` take the tag of the arrays of
-`Ref`, as `ExposeRef`'s type tests, which run after `LowerNullable`, name it. -/
-def heapApiArrayTagsPass : Pass := Pass.onUnordered "HeapApiArrayTags" fun p =>
-  let ren : Std.HashMap String String := (LowerComposites.arrayTypes p).foldl (fun m a =>
-    match arrayElem? a with
-    | some e =>
-      let n' := Sem.arrayTagName (LowerCompositesRef.heapApiElemTy p e)
-      if n' == Sem.arrayTagName e then m else m.insert (Sem.arrayTagName e) n'
-    | none => m) {}
-  if ren.isEmpty then .ok p else
-  .ok (ConcretizeRef.mapProgramExprs (mapExpr fun
-    | .op md n ty => ren[n.name]?.map fun n' => .op md ⟨n', n.metadata⟩ ty
-    | _ => none) p)
+/-- The identity pass. On the route over the heap API every array type keeps the element type it
+has in the source (`LowerCompositesRef.keepArrays`), so the tag `HeapExplicit` gives a new array of
+`e`, `Sem.arrayTagName e`, is the one the vocabulary declares (`LowerCompositesRef.heapApiVocab`)
+and `ExposeRef`'s type tests name, and the route renames no tag. -/
+@[deprecated "the route over the heap API renames no array tag; drop the pass"
+  (since := "2026-12-28")]
+def heapApiArrayTagsPass : Pass := Pass.onUnordered "HeapApiArrayTags" .ok
 
 /-- `HeapExplicit.dropArrayTypes` after `ExposeRef`, which gives objects the sort `Ref`: every
 array type becomes `Ref`. `ExposeRef` lowers the type tests over the array types of the program
@@ -705,7 +680,7 @@ private def heapRoutePasses : HeapRoute → List Pass
       LowerGlobals.pass, lowerCTEConcrete .monolithic, progTypedCheck, InoutArgs.pass]
   | .perField => [constraintReadsPass, HeapExplicit.dropArrayTypes, ConcretizeHeapApi.perFieldPass,
       LowerGlobals.pass, lowerCTEConcrete .perField, progTypedCheck, InoutArgs.pass]
-  | .heapApi => [constraintReadsPass, heapApiArrayTagsPass, LowerCompositesRef.nullablePass,
+  | .heapApi => [constraintReadsPass, LowerCompositesRef.nullablePass,
       ExposeRef.pass, dropArrayTypesToRef, heapApiGlobalsPass, lowerCTEKeepingClasses,
       progTypedCheck, InoutArgs.pass]
 

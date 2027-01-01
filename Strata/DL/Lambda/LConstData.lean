@@ -19,7 +19,8 @@ expression cannot occur; these functions move between the two forms, and compare
 - `LExpr.toConst?` — the constant an expression stands for: a constant, or a full application of
   a constructor of a factory, at a ground signature, to expressions that stand for constants.
 - `FactoryG.isGroundConstr` — whether a name is a constructor of a factory at a given ground
-  signature.
+  signature, an instance of its signature under the valuation sending every type variable to
+  one sort (`LSort.paramSort`, `LMonoTy.sortAt`).
 - `LConst.ctorsIn` — whether every datatype value in a constant names such a constructor.
 - `LConst.tyRefs` — the type constructor names in the sorts a constant carries.
 - `LExpr.CtorsIn` — every datatype value in a constant of an expression names such a
@@ -47,13 +48,35 @@ variable {T : LExprParams}
   | n + 1, .tcons "arrow" [_, b] => dropArrows n b
   | _, s => s
 
-/-- Whether `n` names a constructor of `F` whose signature is the ground signature `as → s`: its
-    input types name the sorts `as` and its output type names `s`. -/
+/-- The sort `FactoryG.isGroundConstr` reads every type variable of a constructor's signature as,
+    at the sort `s`: the first argument sort of `s`, or `bool` when `s` has none. -/
+@[expose] def LSort.paramSort : LSort → LSort
+  | .tcons _ (a :: _) => a
+  | _ => .bool
+
+/-- The sort a type names when every type variable in it is read as the sort `t`. -/
+@[expose] def LMonoTy.sortAt (t : LSort) : LMonoTy → LSort
+  | .ftvar _ => t
+  | .bitvec n => .bitvec n
+  | .tcons name args => .tcons name (map args)
+where
+  map : List LMonoTy → List LSort
+  | [] => []
+  | x :: xs => sortAt t x :: map xs
+
+/-- Whether `n` names a constructor of `F` whose signature, with every type variable read as
+    `s.paramSort` (`LMonoTy.sortAt`), is the ground signature `as → s`: its input types then name
+    the sorts `as` and its output type names `s`. A monomorphic constructor is taken at its own
+    signature. All the constructors taken at one sort `s` are thus instances under one valuation
+    of the type variables, the one sending each to `s.paramSort`; a polymorphic constructor is
+    taken only at the sorts whose type arguments are all that sort, such as every instance of a
+    datatype with one type parameter. -/
 @[expose] def FactoryG.isGroundConstr (F : Factory T) (n : String) (as : List LSort) (s : LSort) :
     Bool :=
   match F[n]? with
   | some f =>
-    f.isConstr && decide (f.output = s.toMonoTy) && decide (f.inputs.values = as.map (·.toMonoTy))
+    f.isConstr && decide (f.output.sortAt s.paramSort = s) &&
+      decide (f.inputs.values.map (·.sortAt s.paramSort) = as)
   | none => false
 
 mutual

@@ -108,6 +108,8 @@ procedure shadowingBinderIsUntouched(x: int)
   x := 5;
   check exists(x: int) => x == 6
 };
+// current cortex-verify: missing L63 warning: `old(...)` has no effect
+// current cortex-verify: missing L74 warning: `old(...)` has no effect
 #end
 
 -- The Core and Laurel interpreters agree with the verifier on a reassigned
@@ -148,6 +150,7 @@ procedure main()
   var z: int := countdown(3);
   check z == 0
 };
+// current cortex-verify: extra L29 error: assertion could not be proved
 #end
 
 -- A reassignment inside a block value is visible after the block: `f(1)` is 2
@@ -166,6 +169,7 @@ procedure callerSeesUpdate()
 {
   check blockValueReassign(1) == 2
 };
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end
 
 -- An assignment to an input of a constrained type is checked against the
@@ -196,6 +200,7 @@ procedure callerSeesIncrement()
 {
   check inc(1) == 2
 };
+// current cortex-verify: extra L9 error: assertion could not be proved
 #end
 
 #eval testLaurelVerification <|
@@ -209,7 +214,7 @@ procedure decTransparent(n: nat): int { n := n - 1; return n };
 
 -- A coroutine may reassign an input: the body reads the current value across
 -- a yield, and the entry value is not what it reads.
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -234,7 +239,7 @@ coroutine entryValueNotReadAfterYield(n: int)
 #end
 
 -- A coroutine's `relies` or `guarantees` may not mention a reassigned input.
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -260,7 +265,7 @@ coroutine reliesOverReassignedInput(n: int)
 #end
 
 -- Nor may a body `oldGuarantee(...)` or `oldRelies(...)`.
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

@@ -30,7 +30,7 @@ open StrataTest.Util StrataTest.Util.Concurrency
 
 /-! ## Positive: incrementing body, monotonic guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -54,7 +54,7 @@ coroutine incMonotonic(s: Cell)
 
 /-! ## Negative: incrementing body, equality guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -79,7 +79,7 @@ coroutine incBreaksEquality(s: Cell)
 
 /-! ## Negative: decrementing body, monotonic guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

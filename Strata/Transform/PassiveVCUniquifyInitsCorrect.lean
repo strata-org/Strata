@@ -690,7 +690,8 @@ private theorem cmdStep {S F : String → Prop} {stack : List (Renames × CoreSt
     | cmd_sem h =>
       cases h with
       | eval_assert =>
-        refine ⟨_, _, _, rfl, .cmd_sem .eval_assert, .cons ⟨hfac.symm, rfl, rfl, ?_⟩ .nil, hleaf⟩
+        refine ⟨_, _, _, rfl, .cmd_sem .eval_assert,
+          .cons ⟨hfac.symm, rfl, rfl, ?_⟩ (.cons ⟨hfac.symm, rfl, rfl, ?_⟩ .nil), hleaf⟩ <;>
         exact (hevalS _ fun y hy => hnames y (by simp [Stmt.getVars, HasVarsImp.readVars,
           CmdExt.readVars, Cmd.getVars, hy])).symm
   | assume =>

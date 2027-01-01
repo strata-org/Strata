@@ -152,11 +152,12 @@ theorem overapproximatesTraces (params : InitEnvWFParams) :
 theorem assertValid (params : InitEnvWFParams) {I : ConditionInterp Expression}
     (htrue : I.TrueStutterHolds (WellFormedSemanticEval (P := Expression))) :
     AssertValidityPreservedWhen I (EventLang.coreBlock π) (EventLang.coreBlock π)
-      (fun ss => Imperative.Block.loopElim ss) (fun ss => Statements.noCalls ss = Bool.true)
+      (fun ss => Imperative.Block.loopElim ss)
+      (fun ss => Statements.noCalls ss = Bool.true ∧ Imperative.Block.noAsserts ss = Bool.true)
       (params.extendBlockLabels [loopElimPrefix]) params :=
   fun _ _ _ ht hnc hvalid =>
-    assertValid_of_blockRel π params [loopElimPrefix] (fun _ => blockRel_of_loopElim ht) hnc
-      htrue hvalid
+    assertValid_of_blockRel π params [loopElimPrefix] (fun _ => blockRel_of_loopElim ht) hnc.1
+      hnc.2 htrue hvalid
 
 /-- Evaluation to `true` holds for every condition that evaluates to `true`. -/
 theorem evalInterp_trueStutterHolds (allowed : Expression.Factory → Prop) :
@@ -170,11 +171,12 @@ theorem evalInterp_trueStutterHolds (allowed : Expression.Factory → Prop) :
     `{Pre} ss {Post}` at `params` with `Core.loopElimPrefix` reserved for block labels. -/
 theorem triple (params : InitEnvWFParams) {ss ss' : Statements}
     (ht : Imperative.Block.loopElim ss = some ss') (hnc : Statements.noCalls ss = Bool.true)
+    (hna : Imperative.Block.noAsserts ss = Bool.true)
     {F : Lambda.Factory CoreLParams} {Pre Post : Imperative.Env Expression → Prop}
     (hpin : ∀ ρ₀, Pre ρ₀ → ρ₀.factory.factory = F)
     (h : Core.Logic.Hoare.Triple π params Pre ss' Post F) :
     Core.Logic.Hoare.Triple π (params.extendBlockLabels [loopElimPrefix]) Pre ss Post F :=
-  triple_of_blockRel π params [loopElimPrefix] (fun _ => blockRel_of_loopElim ht) hnc hpin h
+  triple_of_blockRel π params [loopElimPrefix] (fun _ => blockRel_of_loopElim ht) hnc hna hpin h
 
 /-! ## The Core pass, `Core.loopElim`
 
@@ -236,10 +238,11 @@ theorem assertValid_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
         I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)) →
         AssertValidityPreservedWhen I (EventLang.coreBlock π) (EventLang.coreBlock π)
           (fun (s : Statements) => if s = ss then some ss' else none)
-          (fun s => Statements.noCalls s = Bool.true) params params :=
+          (fun s => Statements.noCalls s = Bool.true ∧ Imperative.Block.noAsserts s = Bool.true)
+          params params :=
   have ⟨ss', hd, hrel⟩ := loopElim_body_blockRel hwf h hproc hbody
   ⟨ss', hd, fun {_} htrue => assertValidityPreservedWhen_single _ fun hnc _ hvalid =>
-    assertValid_of_blockRel π params [] (fun _ _ => hrel) hnc htrue hvalid⟩
+    assertValid_of_blockRel π params [] (fun _ _ => hrel) hnc.1 hnc.2 htrue hvalid⟩
 
 /-- **The Core pass transports Hoare triples back to each procedure body.** When `Core.loopElim p`
     succeeds with `p'` from a state whose generator state is well formed, a call-free structured
@@ -257,7 +260,8 @@ theorem triple_body_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
     (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     {opq : Bool} (hproc : p.decls[i]? = some (.proc proc md))
-    (hbody : proc.body = .structured ss opq) (hnc : Statements.noCalls ss = Bool.true) :
+    (hbody : proc.body = .structured ss opq) (hnc : Statements.noCalls ss = Bool.true)
+    (hna : Imperative.Block.noAsserts ss = Bool.true) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
       ((Imperative.Block.initTypes ss).all Lambda.LTy.isMonoType = Bool.true →
         (Imperative.Block.initTypes ss').all Lambda.LTy.isMonoType = Bool.true) ∧
@@ -275,8 +279,8 @@ theorem triple_body_coreProgram (params : InitEnvWFParams) {p p' : Program} {c :
   have ⟨ss', hd, hrel⟩ := loopElim_body_blockRel hwf h hproc hbody
   ⟨ss', hd, fun hm => List.all_eq_true.2 fun ty hty =>
       List.all_eq_true.1 hm ty (hrel.initTypes ty hty),
-    fun hpin h => triple_of_blockRel π params [] (fun _ _ => hrel) hnc hpin h,
-    fun S _ _ _ _ _ hpin h => triple_procBlock_of_blockRel _ params hrel hnc S hpin h⟩
+    fun hpin h => triple_of_blockRel π params [] (fun _ _ => hrel) hnc hna hpin h,
+    fun S _ _ _ _ _ hpin h => triple_procBlock_of_blockRel _ params hrel hnc hna S hpin h⟩
 
 /-- **A verifier run after the Core pass is sound on each procedure body.** When `Core.loopElim p`
     succeeds with `p'` from a state whose generator state is well formed, a call-free structured
@@ -290,7 +294,7 @@ theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Pro
     (h : loopElim p taken lp σ = (.ok (c, p'), σ'))
     {i : Nat} {proc : Procedure} {md : Imperative.MetaData Expression} {ss : Statements}
     (hproc : p.decls[i]? = some (.proc proc md)) (hbody : proc.body = .structured ss opq)
-    (hnc : Statements.noCalls ss = Bool.true) :
+    (hnc : Statements.noCalls ss = Bool.true) (hna : Imperative.Block.noAsserts ss = Bool.true) :
     ∃ ss', p'.decls[i]? = some (.proc { proc with body := .structured ss' opq } md) ∧
       ∀ {I : ConditionInterp Expression},
         I.TrueStutterHolds (WellFormedSemanticEval (P := Expression)) →
@@ -302,7 +306,7 @@ theorem validOnTracesVerifier_coreProgram (params : InitEnvWFParams) {p p' : Pro
   have ⟨ss', hd, hrel⟩ := loopElim_body_blockRel hwf h hproc hbody
   ⟨ss', hd, fun {_} htrue {_} hsound hpass ρ₀ cfg trace hwf htrace =>
     validOnTracesVerifier_of_blockRel π params [] (single_blockRel fun _ _ => hrel) htrue hsound
-      ss (by simpa [Analysis.thenVerify] using hpass) ρ₀ cfg trace ⟨hnc, hwf⟩ htrace⟩
+      ss (by simpa [Analysis.thenVerify] using hpass) ρ₀ cfg trace ⟨⟨hnc, hna⟩, hwf⟩ htrace⟩
 
 /-! ## The pipeline phase, `loopElimPipelinePhase` -/
 
@@ -331,16 +335,18 @@ theorem loopElimPipelinePhase_preservesWellTyped :
 
 /-- **The loop-elimination phase carries contract triples back from its output**
     (`Specification.PhasePreservesContractTripleWhen`), at the same parameters: when a procedure
-    named `f` has a structured body, in a program that makes no call (`ProgramFact.noCalls`), the
-    procedure named `f` in the output meeting its contract
-    (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the input
-    meeting its own, at every instance of its type parameters. -/
+    named `f` has a structured body with no `assert` (`Imperative.Block.noAsserts`), in a program
+    that makes no call (`ProgramFact.noCalls`), the procedure named `f` in the output meeting its
+    contract (`Core.Logic.Hoare.Procedure.contractTriple`) gives the procedure named `f` in the
+    input meeting its own, at every instance of its type parameters. -/
 theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams) :
     Specification.PhasePreservesContractTripleWhen (fun _ p f =>
       (∀ proc, p.findProcByString? f = some proc → ∃ ss opq, proc.body = .structured ss opq) ∧
-        ProgramFact.noCalls.holds p)
+        ProgramFact.noCalls.holds p ∧
+        ∀ proc ss opq, p.findProcByString? f = some proc → proc.body = .structured ss opq →
+          Imperative.Block.noAsserts ss = Bool.true)
       params params loopElimPipelinePhase := by
-  intro C p s p' s' f hwf _ _ _ ⟨hpre, hncp⟩ _ hrun
+  intro C p s p' s' f hwf _ _ _ ⟨hpre, hncp, hnap⟩ _ hrun
   rw [loopElimPipelinePhase_factory hwf hrun]
   obtain ⟨c, σ, q, hle, hg, hdecls⟩ := loopElim_of_loopElimPipelinePhase hrun
   have hrel := loopElim_blockRel (hg ▸ hwf) hle
@@ -348,9 +354,10 @@ theorem loopElimPipelinePhase_preservesContractTriple (params : InitEnvWFParams)
   refine Core.Logic.Hoare.Procedure.contractTriple_of_bodyRel hrel fun proc hf => ?_
   obtain ⟨ss, opq, hb⟩ := hpre proc hf
   have hnc := ProgramFact.noCalls_of_findProcByString? hncp hf hb
+  have hna := hnap proc ss opq hf hb
   exact ⟨ss, opq, hb, fun ss' hss =>
     ⟨fun hm => List.all_eq_true.2 fun ty hty => List.all_eq_true.1 hm ty (hss.initTypes ty hty),
-      fun S _ _ _ hpin h => triple_procBlock_of_blockRel _ params hss hnc S hpin h⟩⟩
+      fun S _ _ _ hpin h => triple_procBlock_of_blockRel _ params hss hnc hna S hpin h⟩⟩
 
 end -- public section
 

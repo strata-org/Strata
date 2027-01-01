@@ -143,6 +143,8 @@ procedure main()
   var a: int := f(1);
   check a == 2
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'undefinedThing' is not defined]
+// current cortex-interpret: fails Laurel resolution failed: [Resolution failed: 'undefinedThing' is not defined]
 #end
 
 /-! An output the body never assigns, a field never written and a declared local
@@ -221,6 +223,7 @@ procedure unassignedNegative()
   var r: negReal;
   check r < 0.0
 };
+// current cortex-interpret: fails 'unassignedNegative': an expression did not evaluate (diagnostics: [])
 #end
 
 /-! A witness need not be a literal: it is evaluated before the entry runs. The
@@ -257,6 +260,10 @@ procedure main()
   var y: int := 1;
   check y == 1
 };
+// current cortex-verify: missing L2 error: divisor is non-zero does not hold
+// current cortex-verify: missing L2 error: assertion does not hold
+// current cortex-interpret: missing L2 error: divisor is non-zero does not hold
+// current cortex-interpret: missing L2 error: assertion does not hold
 #end
 
 /-! A witness the interpreter cannot evaluate, because it calls an external procedure
@@ -281,6 +288,7 @@ procedure main()
   var y: int := 1;
   check y == 1
 };
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite throws type]
 #end
 
 /-! A witness that does not terminate runs the whole program out of fuel before `main`
@@ -322,6 +330,7 @@ procedure main()
   var i: ext;
   var j: int := i + 1
 };
+// current cortex-interpret: missing L3 error: witness of 'ext' could not be evaluated
 #end
 
 /-! A witness is checked against the constraint of every constrained type it refines,
@@ -340,6 +349,8 @@ procedure main()
   var y: int := 1;
   check y == 1
 };
+// current cortex-verify: missing L3 error: assertion does not hold
+// current cortex-interpret: missing L3 error: assertion does not hold
 #end
 
 /-! A file-scope initialiser's failure is reported at the initialiser, not at a
@@ -359,6 +370,7 @@ procedure main()
   var y: int := 1;
   check y == 1
 };
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! A precondition of an operator is reported at the caller's statement even when an
@@ -382,6 +394,8 @@ procedure main()
   var z: int := 10 / zero()
 //              ^^^^^^^^^^^ error: divisor is non-zero does not hold
 };
+// current cortex-verify: missing L14 error: divisor is non-zero does not hold
+// current cortex-verify: extra L14 error: divisor is non-zero could not be proved
 #end
 
 /-! The Laurel interpreter refuses a call to a procedure with no implementation that could
@@ -398,6 +412,7 @@ throw), and the verifier rejects each. -/
 program Laurel;
 procedure positive() returns (r: int) opaque ensures r > 0;
 procedure main() entry opaque { check positive() == 0 };
+// current cortex-interpret: fails 'main': a call to 'positive', which has no body to run (diagnostics: [the interpreter fails here: a call to 'positive', which has no body to run])
 #end
 
 /-- error: procedure 'bump' has no implementation, so its output 'x' is undetermined
@@ -412,6 +427,7 @@ procedure main() entry opaque {
   y := bump(y);
   check y == 7
 };
+// current cortex-interpret: fails 'main': a call to 'bump', which has no body to run (diagnostics: [the interpreter fails here: a call to 'bump', which has no body to run])
 #end
 
 /-- error: procedure 'clear' has no implementation, so the state its `modifies` clause names is undetermined
@@ -428,6 +444,7 @@ procedure main() entry opaque modifies * {
   clear(b);
   check b#v == 1
 };
+// current cortex-interpret: fails 'main': a call to 'clear', which has no body to run (diagnostics: [the interpreter fails here: a call to 'clear', which has no body to run])
 #end
 
 /-- error: procedure 'clobber' has no implementation, so the global 'g' it writes is undetermined
@@ -443,6 +460,7 @@ procedure main() entry opaque {
   clobber();
   check g == before
 };
+// current cortex-interpret: fails 'main': a call to 'clobber', which has no body to run (diagnostics: [the interpreter fails here: a call to 'clobber', which has no body to run])
 #end
 
 /-- error: procedure 'mayThrow' has no implementation, so whether it throws is undetermined
@@ -458,6 +476,7 @@ procedure main() entry opaque {
   try { mayThrow(); out := 1 } catch c { out := 99 };
   check out == 1
 };
+// current cortex-interpret: fails 'main': a call to 'mayThrow', which has no body to run (diagnostics: [the interpreter fails here: a call to 'mayThrow', which has no body to run])
 #end
 
 /-! A call that can change nothing, such as one that only reads a global, still runs. -/
@@ -468,4 +487,5 @@ program Laurel;
 var g: int := 0
 procedure peek() opaque reads g;
 procedure main() entry opaque { peek() };
+// current cortex-interpret: fails 'main': a call to 'peek', which has no body to run (diagnostics: [the interpreter fails here: a call to 'peek', which has no body to run])
 #end

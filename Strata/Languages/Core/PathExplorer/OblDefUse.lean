@@ -19,11 +19,11 @@ import Strata.Languages.Core.Logic.LangDefProps
 
 /-! # The obligation procedure reads each name after declaring or defining it, at its type
 
-`oblProcBody_listReads`: for a typed run in per-path mode, the body of the obligation procedure
-(`oblProcBody`) is def-use well formed from no defined name (`Block.defUseWellFormed`), the
-condition the reference semantics' entry gate (`BlockInitEnvWF.defUseOk`) asks of it. The body is
-passive and in tree form, so this follows from `Block.readsDefined`
-(`Block.defUseWellFormed_of_readsDefined`):
+`oblProcBody_listReads`: for a typed run whose tree is shaped (`TreeShaped`), with an empty root
+start, under any merge policy, the body of the obligation procedure (`oblProcBody`) is def-use well
+formed from no defined name (`Block.defUseWellFormed`), the condition the reference semantics' entry
+gate (`BlockInitEnvWF.defUseOk`) asks of it. The body is passive and in tree form, so this follows
+from `Block.readsDefined` (`Block.defUseWellFormed_of_readsDefined`):
 - the declarations `blockVarDecls` writes come first and declare every name an expression of
   the body reads and no definition defines (`TreeVarsOK`), in particular every havoc symbol;
 - `nodeStmts` writes each point's definitions and path-condition entries on the way to it,
@@ -369,6 +369,14 @@ private theorem listReads_ite {D : List CoreIdent} {a b : List Statement} (ha : 
   · rw [Block.passiveForm]
     simp [ha.2.2, hb.2.2, Block.passiveForm]
 
+/-- A fork's statements are `ListReads` when its branches and its merged continuation are. -/
+private theorem listReads_forkAlts {D : List CoreIdent} {b : List Statement}
+    {k : Option (List Statement)} (hb : ListReads D b) (hk : ∀ cs, k = some cs → ListReads D cs) :
+    ListReads D (forkAlts b k) := by
+  cases k with
+  | none => exact hb
+  | some cs => exact listReads_ite hb (hk cs rfl)
+
 /-- Passive commands that read only defined names, in front of a list that reads only names
     defined after them, keep `ListReads`. -/
 private theorem listReads_cmds {D : List CoreIdent} {cs : List Command} {rest : List Statement}
@@ -377,12 +385,11 @@ private theorem listReads_cmds {D : List CoreIdent} {cs : List Command} {rest : 
   obtain ⟨h1, h2⟩ := forms_cmds cs rest hp
   exact ⟨readsDefined_cmds cs D rest hc hr.1, h1 ▸ hr.2.1, h2 ▸ hr.2.2⟩
 
-/-- **The statements `nodeStmts` writes for node `i` read only defined names**, in tree form
-    and passive, for a shaped tree without merged continuations whose points and obligations
-    meet `TreeReads`, from a written point `W` that `i`'s start extends and the names `D`
-    defined there. -/
+/-- **The statements `nodeStmts` writes for node `i` read only defined names**, in tree form and
+    passive, for a shaped tree whose points and obligations meet `TreeReads`, from a written point
+    `W` that `i`'s start extends and the names `D` defined there. -/
 private theorem nodeStmts_reads {Base : CoreIdent → Prop} {r : Result} (hs : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (ht : TreeReads Base r) :
+    (ht : TreeReads Base r) :
     ∀ (fuel i : Nat) (n : Node) (W : Snap) (D : List CoreIdent), r.nodes[i]? = some n →
       SnapExt W n.startSnap → DOK Base D W.2 →
       ListReads D (nodeStmts r (childrenArr r) fuel i W.1.length W.2.length) := by
@@ -395,7 +402,6 @@ private theorem nodeStmts_reads {Base : CoreIdent → Prop} {r : Result} (hs : T
       HasFvars.getFvars, Core.false, LExpr.boolConst]
   | succ fuel ih =>
     intro i n W D hn hW hD
-    have hcont : n.cont = none := hnc i n hn
     obtain ⟨hstart, hobls⟩ := ht i n hn
     have hchain := zip_ext hW (L := n.obls.toList.map Obl.snap)
       (fun a b h => hs.inNode i n hn a b h)
@@ -403,7 +409,6 @@ private theorem nodeStmts_reads {Base : CoreIdent → Prop} {r : Result} (hs : T
     rw [nodeStmts.eq_def, hn]
     dsimp only
     rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl)]
-    simp only [hcont, Option.bind_eq_bind, Option.bind_none, List.append_nil]
     refine listReads_cmds (passive_oblCmds W n.obls.toList) ho1 ?_
     let D' := cmdsAfter D (oblCmds W n.obls.toList)
     let L := (childrenArr r)[i]?.getD []
@@ -433,13 +438,25 @@ private theorem nodeStmts_reads {Base : CoreIdent → Prop} {r : Result} (hs : T
         rw [newEntries_eq]
         exact listReads_cmds passive_entryCmds he1
           (ih j c c.startSnap _ hc (SnapExt.refl _) he2)
-    split
-    · exact listReads_nil _
-    · rename_i j js hjs
-      have h1 : ∀ k ∈ L.reverse, k ∈ L := fun k hk => List.mem_reverse.1 hk
-      rw [hjs] at h1
-      exact fork_prop _ (ListReads D') (fun a b ha hb => listReads_ite ha hb) L hbranch js _
-        (fun k hk => h1 k (List.mem_cons_of_mem _ hk)) (hbranch j (h1 j List.mem_cons_self))
+    refine listReads_forkAlts ?_ ?_
+    · split
+      · exact listReads_nil _
+      · rename_i j js hjs
+        have h1 : ∀ k ∈ L.reverse, k ∈ L := fun k hk => List.mem_reverse.1 hk
+        rw [hjs] at h1
+        exact fork_prop _ (ListReads D') (fun a b ha hb => listReads_ite ha hb) L hbranch js _
+          (fun k hk => h1 k (List.mem_cons_of_mem _ hk)) (hbranch j (h1 j List.mem_cons_self))
+    · -- The merged continuation, written as the fork's other alternative.
+      intro cs hcs
+      obtain ⟨k, hk, hc'⟩ := Option.bind_eq_some_iff.1 hcs
+      obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.1 hc'
+      obtain ⟨-, c', hc'', -, hext⟩ := hs.cont i n k hn hk
+      rw [show c' = c from Option.some.inj (hc''.symm.trans hc)] at hext
+      have hlast := lastPt_ext hW hext
+      obtain ⟨hc1, -⟩ := ht k c hc
+      obtain ⟨he1, he2⟩ := entryCmds_reads hlast ho2 (defsReadOK_of_pt hlast hc1) hc1.1
+      rw [newEntries_eq]
+      exact listReads_cmds passive_entryCmds he1 (ih k c c.startSnap _ hc (SnapExt.refl _) he2)
 
 /-- A name of a free variable of the symbol of a definition `DefForm` is the definition's
     name. -/
@@ -545,20 +562,20 @@ private theorem passive_axCmds {axioms : List PCEntry} :
   exact Or.inr (Or.inl ⟨_, _, _, rfl⟩)
 
 /-- **The obligation procedure's body reads only defined names** (`ListReads`) from none: for a run
-    whose tree is shaped without merged continuations, with an empty root start, and typed
-    (`RunTyped`, so the checks no path reached have closed obligations), with closed axioms, the
-    body (`oblProcBody`), passive and in tree form, reads each name after it declares or defines
-    it, and defines each name once on each path. -/
+    whose tree is shaped, with an empty root start, and typed (`RunTyped`, so the checks no path
+    reached have closed obligations), with closed axioms, the body (`oblProcBody`), passive and in
+    tree form, reads each name after it declares or defines it, and defines each name once on each
+    path. -/
 theorem oblProcBody_listReads {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) :
     ListReads [] (oblProcBody pn r axioms (symExecRestBlocks axioms r)) := by
-  obtain ⟨vars, hdecl, hok, -⟩ := tree_blockVarDecls pn hts hnc hroot hty axioms hcl
+  obtain ⟨vars, hdecl, hok, -⟩ := tree_blockVarDecls pn hts hroot hty axioms hcl
   have hun := hty.unreached_closed
   obtain ⟨G, Dg, N, hpts, hdis, -, -, -⟩ := hty
-  obtain ⟨hwr, hchk⟩ := treeStmts_writes hts hnc
+  obtain ⟨hwr, hchk⟩ := treeStmts_writes hts
   let axA : List Statement := axioms.map (fun (l, e, md) => Statement.assume l e md)
   let rest := symExecRestBlocks axioms r
   let ss := ((axA ++ r.treeStmts) :: rest).flatten
@@ -620,7 +637,7 @@ theorem oblProcBody_listReads {pre : String} {r : Result} {pn : String}
     refine ⟨fun q hq => hcollT _ ((hwr Y hY).2 q hq) _ (by
       simp [Statement.cmdExprs, Cmd.readExprs]), fun d hd => ?_⟩
     obtain ⟨-, ty, nm, hs⟩ : d.idx < N ∧ ∃ ty nm, d.sym = mkSym pre d.idx ty nm := by
-      rcases hY with ⟨i, n, o, hi, ho, rfl⟩ | ⟨i, n, p, hi, -, rfl⟩
+      rcases hY with ⟨i, n, o, hi, ho, rfl⟩ | ⟨i, n, hi, -, rfl⟩
       · exact ((hpts i n hi).2 o ho).1.2.2.1 d hd
       · exact (hpts i n hi).1.2.2.1 d hd
     have hc : CmdExt.cmd (Cmd.init (symIdent pre d.idx nm) (Lambda.LTy.forAll [] ty)
@@ -637,9 +654,11 @@ theorem oblProcBody_listReads {pre : String} {r : Result} {pn : String}
         · rw [hroot n hi]
           refine ⟨fun q hq => (by cases hq), fun newer d older he => ?_⟩
           cases newer <;> cases he
-        · rw [hnc j nj hj] at hc; cases hc
+        · have hY : ChildPt r.nodes n.startSnap := ⟨i, n, hi, .inr ⟨j, nj, hj, hc⟩, rfl⟩
+          exact hpt _ (hpts i n hi).1 (fun d hd => ⟨i, n, hi, Or.inl hd⟩)
+            (hwritten _ (Or.inr hY)).1 (hwritten _ (Or.inr hY)).2
       | some p =>
-        have hY : ChildPt r.nodes n.startSnap := ⟨i, n, p, hi, hp, rfl⟩
+        have hY : ChildPt r.nodes n.startSnap := ⟨i, n, hi, .inl ⟨p, hp⟩, rfl⟩
         exact hpt _ (hpts i n hi).1 (fun d hd => ⟨i, n, hi, Or.inl hd⟩) (hwritten _ (Or.inr hY)).1
           (hwritten _ (Or.inr hY)).2
     · have hY : OblPt r.nodes o.snap := ⟨i, n, o, hi, ho, rfl⟩
@@ -672,7 +691,7 @@ theorem oblProcBody_listReads {pre : String} {r : Result} {pn : String}
         generalize r.nodes.size = f
         cases f <;> exact listReads_nil _
       | some n0 =>
-        exact nodeStmts_reads hts hnc htr r.nodes.size 0 n0 ([], []) D0 h0
+        exact nodeStmts_reads hts htr r.nodes.size 0 n0 ([], []) D0 h0
           ⟨List.nil_suffix, List.nil_suffix⟩ hD0
     · obtain ⟨o, ho, rfl⟩ := List.mem_map.1 hb
       obtain ⟨c1, c2, c3⟩ := hun o ho
@@ -844,13 +863,13 @@ private theorem typedRead_sub {c : Command} {p : CoreIdent × Expression.Ty}
     ExprOrNondet.getTypedVars, HasFvars.getTypedFvars, Statement.cmdExprs, Cmd.readExprs,
     ExprOrNondet.toList]
 
-/-- The names of the obligation procedure's body, for a tree without merged continuations whose root
-    starts with no path condition or definitions, of a typed run, under closed axioms: a set giving
-    each name one annotation holds every free variable of an expression of its commands, and every
-    `init` declares a name of the set at its annotation. -/
+/-- The names of the obligation procedure's body, for a shaped tree whose root starts with no path
+    condition or definitions, of a typed run, under closed axioms: a set giving each name one
+    annotation holds every free variable of an expression of its commands, and every `init` declares
+    a name of the set at its annotation. -/
 private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) :
     ∃ Good : NameSet, KnownFunctional Good ∧
@@ -858,7 +877,7 @@ private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
         ∀ e ∈ Statement.cmdExprs c, ∀ p ∈ LExpr.freeVars e, Good p) ∧
       ∀ c, CmdDeepIn c (oblProcBody pn r axioms (symExecRestBlocks axioms r)) →
         ∀ x ty e md, c = .cmd (.init x ty e md) → ∃ τ, ty = .forAll [] τ ∧ Good (x, some τ) := by
-  obtain ⟨vars, hdecl, hok, -⟩ := tree_blockVarDecls pn hts hnc hroot hty axioms hcl
+  obtain ⟨vars, hdecl, hok, -⟩ := tree_blockVarDecls pn hts hroot hty axioms hcl
   obtain ⟨Good, hkf, hgc, hgd⟩ := hok.good
   let axA : List Statement := axioms.map (fun (l, e, md) => Statement.assume l e md)
   let rest := symExecRestBlocks axioms r
@@ -893,7 +912,7 @@ private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
         simp only [CmdExt.cmd.injEq, Cmd.init.injEq] at he
         obtain ⟨rfl, rfl, -, -⟩ := he
         have hTD : TreeDef r.nodes d := by
-          rcases hY with ⟨j, n, o, hj, ho, rfl⟩ | ⟨j, n, p, hj, -, rfl⟩
+          rcases hY with ⟨j, n, o, hj, ho, rfl⟩ | ⟨j, n, hj, -, rfl⟩
           · exact ⟨j, n, hj, Or.inr ⟨o, ho, hd⟩⟩
           · exact ⟨j, n, hj, Or.inl hd⟩
         exact ⟨τ, rfl, hgd d hTD (x, some τ) (by simp [hs])⟩
@@ -905,7 +924,7 @@ private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
         obtain ⟨_, -, he⟩ := List.mem_map.1 (CmdDeepIn.cmds_iff.1 hc)
         cases he
       · rw [treeStmts_eq] at hc
-        rcases (nodeStmts_sound r hnc r.nodes.size 0 ([], [])).2 _ hc with
+        rcases (nodeStmts_sound r r.nodes.size 0 ([], [])).2 _ hc with
           ⟨Y, hY, a, b, hm⟩ | ⟨j, n, o, -, -, he⟩ | he
         · exact hpt Y hY a b hm
         · unfold checkCmd OblKind.checkCmd at he
@@ -940,19 +959,19 @@ private theorem oblProcBody_good {pre : String} {r : Result} {pn : String}
       exact ⟨v.2, rfl, hgc e he _ hve⟩
     · exact hinit c hc x ty e md hce
 
-/-- **The obligation procedure's body is well annotated** from the empty typing, for a tree without
-    merged continuations whose root starts with no path condition or definitions, of a typed run,
-    under closed axioms: every annotated free variable it reads carries the type its declaration or
+/-- **The obligation procedure's body is well annotated** from the empty typing, for a shaped tree
+    (`TreeShaped`) whose root starts with no path condition or definitions, of a typed run, under
+    closed axioms: every annotated free variable it reads carries the type its declaration or
     definition declares it at (`Block.fvarTypesWellAnnotated`). -/
 theorem oblProcBody_fvarTypes {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) :
     Block.fvarTypesWellAnnotated (fun _ => none)
       (oblProcBody pn r axioms (symExecRestBlocks axioms r)) := by
-  have hL := oblProcBody_listReads (pn := pn) hts hnc hroot hty axioms hcl
-  obtain ⟨Good, hkf, hgc, hgi⟩ := oblProcBody_good (pn := pn) hts hnc hroot hty axioms hcl
+  have hL := oblProcBody_listReads (pn := pn) hts hroot hty axioms hcl
+  obtain ⟨Good, hkf, hgc, hgi⟩ := oblProcBody_good (pn := pn) hts hroot hty axioms hcl
   classical
   let A : VarTyping Expression := fun x =>
     if h : ∃ τ, Good (x, some τ) then some (LTy.forAll [] (Classical.choose h)) else none
@@ -1069,7 +1088,7 @@ private theorem passive_exitsCovered :
     no block label, so the reserved label prefixes do not matter. -/
 theorem oblProcBody_initEnvWF {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = [])
     {params : Core.Logic.InitEnvWFParams} (hpi : params.prefixIdents = [])
@@ -1078,10 +1097,10 @@ theorem oblProcBody_initEnvWF {pre : String} {r : Result} {pn : String}
     Core.Logic.BlockInitEnvWF params
       (oblProcBody pn r axioms (symExecRestBlocks axioms r))
       { store := fun _ => none, factory := M } := by
-  have hL := oblProcBody_listReads (pn := pn) hts hnc hroot hty axioms hcl
+  have hL := oblProcBody_listReads (pn := pn) hts hroot hty axioms hcl
   obtain ⟨d1, d2, d3, d4⟩ := Block.defUseWellFormed_of_readsDefined (df := fun _ => true) _ hL.1
     hL.2.1 hL.2.2 (dv := fun _ => false) (fun _ => by simp) (fun _ _ => rfl)
-  obtain ⟨Good, hkf, -, hgi⟩ := oblProcBody_good (pn := pn) hts hnc hroot hty axioms hcl
+  obtain ⟨Good, hkf, -, hgi⟩ := oblProcBody_good (pn := pn) hts hroot hty axioms hcl
   obtain ⟨hmeas, hlab⟩ := passive_measures_labels _ hL.2.2
   obtain ⟨pi, pl, pt, df⟩ := params
   dsimp only at hpi hdf
@@ -1111,7 +1130,7 @@ theorem oblProcBody_initEnvWF {pre : String} {r : Result} {pn : String}
     cases hτ'
     exact exists_valueOfTy_of_ground M hgr
   · exact ⟨fun _ => none, fun _ _ h => (by cases h),
-      oblProcBody_fvarTypes hts hnc hroot hty axioms hcl⟩
+      oblProcBody_fvarTypes hts hroot hty axioms hcl⟩
   · intro m hm
     rw [hmeas] at hm
     cases hm
@@ -1120,7 +1139,7 @@ theorem oblProcBody_initEnvWF {pre : String} {r : Result} {pn : String}
     as a block (`BlockInitEnvWF`, under `oblEntryParams`). -/
 theorem oblProcBody_blockInitEnvWF {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = [])
     {M : Expression.Factory} (hM : WellFormedSemanticEval (P := Expression) M) :
@@ -1128,19 +1147,19 @@ theorem oblProcBody_blockInitEnvWF {pre : String} {r : Result} {pn : String}
       [Stmt.block "" (oblProcBody pn r axioms (symExecRestBlocks axioms r)) #[]]
       { store := fun _ => none, factory := M } :=
   Core.Logic.blockInitEnvWF_block
-    (oblProcBody_initEnvWF hts hnc hroot hty axioms hcl rfl rfl hM)
+    (oblProcBody_initEnvWF hts hroot hty axioms hcl rfl rfl hM)
 
-/-- The obligation procedure's body has no `exit` that escapes it, for a tree without merged
-    continuations whose root starts with no path condition or definitions, of a typed run, under
-    closed axioms: it is in passive form, which has no `exit`. -/
+/-- The obligation procedure's body has no `exit` that escapes it, for a shaped tree whose root
+    starts with no path condition or definitions, of a typed run, under closed axioms: it is in
+    passive form, which has no `exit`. -/
 theorem oblProcBody_exitsCovered {pre : String} {r : Result} {pn : String}
     (hts : TreeShaped r.nodes)
-    (hnc : NoCont r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hty : RunTyped pre r.nodes r.unreached) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) :
     Block.exitsCoveredByBlocks []
       (oblProcBody pn r axioms (symExecRestBlocks axioms r)) :=
-  passive_exitsCovered _ (oblProcBody_listReads hts hnc hroot hty axioms hcl).2.2
+  passive_exitsCovered _ (oblProcBody_listReads hts hroot hty axioms hcl).2.2
 
 end
 

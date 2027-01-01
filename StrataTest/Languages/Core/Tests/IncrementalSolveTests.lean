@@ -693,8 +693,9 @@ tree and the session count alone. Each line is one session's goals.
   into three and two.
 - There are never more sessions than goals: twelve make eleven. -/
 
-private def plan (p : StrataDDM.Program) (n : Nat) (byNode : Bool := false) : IO Unit := do
-  match Core.IncrementalSolve.readProgram (parse p) with
+private def plan (p : StrataDDM.Program) (n : Nat) (byNode : Bool := false)
+    (fold : Bool := true) : IO Unit := do
+  match Core.IncrementalSolve.readProgram (parse p) fold with
   | .error e => IO.println s!"error: {e}"
   | .ok t =>
     let l := Core.IncrementalSolve.layoutOf t
@@ -822,6 +823,45 @@ l3
 -/
 #guard_msgs in
 #eval plan wideRootThinLeaves 5
+
+/-! An assertion after an assumption, as the WP generator writes `assume; assert` repeated: in
+the then arm of an `if *` whose else arm holds the rest. Read without folding, each assertion is
+a leaf, and so a session of its own. Folded, each then arm's goal joins its parent, which keeps
+the else arm as its only child: the body is one chain, and one session. -/
+
+private def comb :=
+#strata
+program Core;
+
+procedure P()
+{
+  var x : int;
+  assume [pos]: int.gt(x, 0);
+  if * {
+    check [c1]: int.ge(x, 1);
+  } else {
+    assume [h2]: int.gt(x, 1);
+    if * {
+      check [c2]: int.ge(x, 2);
+    } else {
+      assume [h3]: int.gt(x, 2);
+      check [c3]: int.ge(x, 3);
+    }
+  }
+};
+#end
+
+/-- info: c1 c2 c3 -/
+#guard_msgs in
+#eval plan comb 1
+
+/--
+info: c1
+c2
+c3
+-/
+#guard_msgs in
+#eval plan comb 1 (fold := false)
 
 /-! Where a run is cut, the cut goes between two nodes when the bound of `⌈goals / workers⌉`
 per session allows it, so a node's goals stay with one solver: here the two goals before
@@ -2451,27 +2491,28 @@ Every verdict here is meant to be the per-obligation one, and that rests on the 
 exactly the obligations `extractObligations` finds: the same labels, properties and goals, in
 the same order, each under the same assumptions in the same order. Rebuilding each goal's
 obligation from the tree and comparing it with the extracted one checks that on every program
-in this file. -/
+in this file, read with and without folding then arms. -/
 
 private def sameObligations (programs : List (String × StrataDDM.Program)) : IO Unit := do
-  for (name, sp) in programs do
-    let p := parse sp
-    let render (o : Imperative.ProofObligation Expression) : String :=
-      s!"{o.label} {Std.format o.property}: {Std.format o.assumptions} ⊢ {Std.format o.obligation}"
-    match readProgram p, Core.ObligationExtraction.extractObligations p with
-    | .ok tree, .ok obs =>
-      let fromTree := (layoutOf tree).tasks.toList.map (render ∘ obligationOf)
-      let extracted := obs.toList.map render
-      unless fromTree == extracted do
-        IO.println s!"{name} differs:\n  tree: {fromTree}\n  extracted: {extracted}"
-    | .error _, .error _ => pure ()
-    | .error e, _ => IO.println s!"{name}: only the tree fails: {e}"
-    | _, .error e => IO.println s!"{name}: only extraction fails: {e}"
-  IO.println s!"{programs.length} programs agree"
+  for fold in [false, true] do
+    for (name, sp) in programs do
+      let p := parse sp
+      let render (o : Imperative.ProofObligation Expression) : String :=
+        s!"{o.label} {Std.format o.property}: {Std.format o.assumptions} ⊢ {Std.format o.obligation}"
+      match readProgram p (foldThenArms := fold), Core.ObligationExtraction.extractObligations p with
+      | .ok tree, .ok obs =>
+        let fromTree := (layoutOf tree).tasks.toList.map (render ∘ obligationOf)
+        let extracted := obs.toList.map render
+        unless fromTree == extracted do
+          IO.println s!"{name} (fold {fold}) differs:\n  tree: {fromTree}\n  extracted: {extracted}"
+      | .error _, .error _ => pure ()
+      | .error e, _ => IO.println s!"{name}: only the tree fails: {e}"
+      | _, .error e => IO.println s!"{name}: only extraction fails: {e}"
+  IO.println s!"{programs.length} programs agree, read with and without folding"
 
-/-- info: 29 programs agree -/
+/-- info: 30 programs agree, read with and without folding -/
 #guard_msgs in
-#eval sameObligations [("chainOfThree", chainOfThree), ("goalOnlySymbols", goalOnlySymbols),
+#eval sameObligations [("comb", comb), ("chainOfThree", chainOfThree), ("goalOnlySymbols", goalOnlySymbols),
   ("datatypeOverSort", datatypeOverSort), ("oneGoalBetweenTwo", oneGoalBetweenTwo),
   ("lemmasAmongDecls", lemmasAmongDecls), ("outOfTime", outOfTime),
   ("threeBranches", threeBranches), ("lopsided", lopsided), ("noAssertions", noAssertions),

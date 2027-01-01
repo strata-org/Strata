@@ -13,6 +13,7 @@ import Strata.Languages.Core.FactoryOpsEvalProps.IntEvalProps
 import Strata.Transform.InsertLoopInvariantAssertsCoreCorrect
 import Strata.Languages.Core.Typing.Soundness.Core
 import Strata.Transform.LoopElimCoreCorrect
+import Strata.Transform.PhaseTransportNoAsserts
 import Strata.Languages.Core.Typing.Preservation.ProgressForever
 import Strata.Transform.CoreSpecificationProps
 import Strata.Transform.DeadDefElimProps
@@ -646,14 +647,17 @@ theorem insertThenLoopElim_progress_of_typeCheck (opts : Core.VerifyOptions)
     back**, by `Core.Specification.PhasePreservesContractTripleWhen.comp`: a procedure `f` with a
     structured body meets its contract in the type-checked program `q`, at gate parameters
     reserving the prefix of the measure snapshot variables, when both `q` and the program between
-    the two phases make no call and `f` meets its contract in the program the two phases return.
-    The second phase starts from the well-typed program the first returns
-    (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`). -/
+    the two phases make no call, `q` has no `assert` (as the verifier's desugaring leaves it), and
+    `f` meets its contract in the program the two phases return. The second phase starts from the
+    well-typed program the first returns
+    (`insertLoopInvariantAssertsPipelinePhase_preservesWellTyped`), which has no `assert` either
+    (`Core.Transport.insertLoopInvariantAsserts_keeps_noAsserts`). -/
 theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOptions)
     (p q p₁ p' : Core.Program) (s₁ s' : Core.Transform.CoreTransformState) (f : String)
     (htc : _root_.Core.typeCheck opts p = .ok q) (hdom : p.CFGAnalysesCorrect)
     (hpre₁ : (∀ proc, q.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds q)
+    (hna : q.noAsserts)
     (hrun₁ : Core.insertLoopInvariantAssertsPipelinePhase.Runs initState q s₁ p₁)
     (hpre₂ : (∀ proc, p₁.findProcByString? f = some proc → ∃ ss opq,
       proc.body = .structured ss opq) ∧ Core.ProgramFact.noCalls.holds p₁)
@@ -669,7 +673,9 @@ theorem insertThenLoopElim_contractTriple_of_typeCheck (opts : Core.VerifyOption
     Core.CoreGenState.wf_emp
     Core.Specification.StateFactoryWF.core rfl (Lambda.KnownTypesExtends.refl _)
     (_root_.Core.typeCheck_sound_output opts p q htc hdom).1 hpre₁ trivial
-    hrun₁ hpre₂ hrun₂ h
+    hrun₁ ⟨hpre₂.1, hpre₂.2, fun _ _ _ hf hb => Core.Program.noAsserts_of_findProcByString?
+      (Core.Transport.insertLoopInvariantAsserts_keeps_noAsserts q p₁
+        (let ⟨_, hr⟩ := hrun₁; ⟨_, _, _, hr⟩) hna) hf hb⟩ hrun₂ h
 
 /-! ## Axioms of the contract results -/
 

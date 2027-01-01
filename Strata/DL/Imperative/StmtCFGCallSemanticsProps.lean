@@ -314,8 +314,8 @@ theorem EvalCmdExtE.assumeRun_inv
   obtain ⟨hσ, rfl⟩ := EvalCmdE.assume_inv (evalCmdExtE_cmd_iff.mp hcmd)
   exact ⟨rfl, by rw [hρ', hσ]⟩
 
-/-- A run of an `assert` statement that terminates or exits emits the assertion captured at
-its entry environment and ends in that environment. -/
+/-- A run of an `assert` statement that terminates or exits emits the check, then the
+assumption, of the condition captured at its entry environment and ends in that environment. -/
 theorem EvalCmdExtE.assertRun_inv
     {π : String → Option (Procedure P (CmdExt P) Hdr)}
     {l : String} {e : P.Expr} {md : MetaData P} {ρ ρ' : Env P} {tr : Trace P}
@@ -323,7 +323,8 @@ theorem EvalCmdExtE.assertRun_inv
         (.terminal ρ') ∨
       ∃ lbl, StepStmtStarE P (EvalCmdExtE π) (.stmt (.cmd (.cmd (.assert l e md))) ρ) tr
         (.exiting lbl ρ')) :
-    tr = [.assert ⟨ρ.factory, ρ.store, l, e, md⟩] ∧ ρ' = ρ := by
+    tr = [.check ⟨ρ.factory, ρ.store, l, e, md⟩, .assume ⟨ρ.factory, ρ.store, l, e, md⟩] ∧
+      ρ' = ρ := by
   obtain ⟨hcmd, hρ'⟩ := cmdRun_invE h
   obtain ⟨hσ, rfl⟩ := EvalCmdE.assert_inv (evalCmdExtE_cmd_iff.mp hcmd)
   exact ⟨rfl, by rw [hρ', hσ]⟩

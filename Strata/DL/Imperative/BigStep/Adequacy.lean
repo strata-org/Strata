@@ -19,12 +19,14 @@ failure under the reference event semantics (`fails_failsE`).  Conversely, a sma
 emitting a nonempty trace is a big-step reach with that trace (`star_breach`), a small-step run
 to a terminal or exiting configuration is a big-step run (`star_brun`), and a failure under the
 reference event semantics is a big-step failure (`failsE_fails`).  A small-step run emitting
-an event has a prefix ending at that event (`star_prefix`).
+an event has a prefix ending at that event, or, at the check of an `assert`, at the assumption
+that follows it (`star_prefix`); from a configuration without an `assert` (`Block.noAsserts`),
+one ending at that event (`star_prefix_noAsserts`).
 
 Key theorems: `brun_star`, `breach_star`, `fails_failsE`, `star_breach`, `star_brun`,
-`failsE_fails`, `star_prefix`.
+`failsE_fails`, `star_prefix`, `star_prefix_noAsserts`.
 
-Key definitions: `FailsE`, `CRun`, `CReach`. -/
+Key definitions: `FailsE`, `CRun`, `CReach`, `Block.noAsserts`. -/
 
 namespace Imperative
 namespace BigStep
@@ -560,9 +562,11 @@ section
 omit [DecidableEq P.Ident] [BEq P.Ident] [LawfulBEq P.Ident]
 
 omit [HasBoolOps P] in
-/-- A step emits at most one event. -/
+/-- A step emits no event, one event, or (an `assert`) a check followed by the assumption of
+    the same condition. -/
 private theorem step_emits {c c' : Config P (CmdExt P)} {evs : List (Event P)}
-    (h : StepStmtE P EvalE c evs c') : evs = [] ∨ ∃ e, evs = [e] := by
+    (h : StepStmtE P EvalE c evs c') :
+    evs = [] ∨ (∃ e, evs = [e]) ∨ ∃ a, evs = [.check a, .assume a] := by
   induction h with
   | step_cmd h =>
     rename_i cmd _ _ _
@@ -576,17 +580,74 @@ private theorem step_emits {c c' : Config P (CmdExt P)} {evs : List (Event P)}
   | _ => exact .inl rfl
 
 omit [HasBoolOps P] in
-/-- **Small-step runs are closed under prefixes ending at an event.**  A run emitting
-    `pre ++ e :: post` has a prefix emitting `pre ++ [e]`. -/
+/-- **Small-step runs are closed under prefixes ending at an event, up to the assumption of an
+    `assert`.**  A run emitting `pre ++ e :: post` has a prefix emitting `pre ++ e :: post'`,
+    where `post'` is empty, or, when `e` is the check of an `assert` (a check whose step also
+    emits the assumption of its condition), that assumption. -/
 theorem star_prefix {c c' : Config P (CmdExt P)} {tr : List (Event P)}
     (h : StepStmtStarE P EvalE c tr c') :
+    ∀ {pre : List (Event P)} {e : Event P} {post : List (Event P)}, tr = pre ++ e :: post →
+      ∃ c'' post', StepStmtStarE P EvalE c (pre ++ e :: post') c'' ∧
+        (post' = [] ∨ ∃ a, e = .check a ∧ post' = [.assume a]) := by
+  induction h with
+  | refl => intro pre e post h; simp at h
+  | step _ evs _ rest _ h1 _ ih =>
+    intro pre e post htr
+    rcases step_emits h1 with rfl | ⟨x, rfl⟩ | ⟨a, rfl⟩
+    · obtain ⟨c'', post', h'', hp⟩ := ih (by simpa using htr)
+      exact ⟨c'', post', by simpa using ReflTransTrace.step _ _ _ _ _ h1 h'', hp⟩
+    · cases pre with
+      | nil =>
+        obtain ⟨rfl, -⟩ := by simpa using htr
+        exact ⟨_, [], by simpa using ReflTransTrace.step _ _ _ _ _ h1 (.refl _), .inl rfl⟩
+      | cons p pre =>
+        obtain ⟨rfl, hrest⟩ := by simpa using htr
+        obtain ⟨c'', post', h'', hp⟩ := ih hrest
+        exact ⟨c'', post', by simpa using ReflTransTrace.step _ _ _ _ _ h1 h'', hp⟩
+    · match pre, htr with
+      | [], htr =>
+        obtain ⟨rfl, -⟩ := by simpa using htr
+        exact ⟨_, [.assume a], by simpa using ReflTransTrace.step _ _ _ _ _ h1 (.refl _),
+          .inr ⟨a, rfl, rfl⟩⟩
+      | [p], htr =>
+        obtain ⟨rfl, rfl, -⟩ := by simpa using htr
+        exact ⟨_, [], by simpa using ReflTransTrace.step _ _ _ _ _ h1 (.refl _), .inl rfl⟩
+      | p :: q :: pre, htr =>
+        obtain ⟨rfl, rfl, hrest⟩ := by simpa using htr
+        obtain ⟨c'', post', h'', hp⟩ := ih hrest
+        exact ⟨c'', post', by simpa using ReflTransTrace.step _ _ _ _ _ h1 h'', hp⟩
+
+omit [HasBoolOps P] in
+/-- A step from a configuration without an `assert` emits at most one event. -/
+private theorem step_emits_noAsserts {c c' : Config P (CmdExt P)} {evs : List (Event P)}
+    (h : StepStmtE P EvalE c evs c') (hna : c.allCmds CmdExt.isNotAssert) :
+    evs = [] ∨ ∃ e, evs = [e] := by
+  induction h with
+  | step_cmd h =>
+    rename_i cmd _ _ _
+    cases cmd with
+    | call => exact h.elim
+    | cmd c =>
+      change EvalCmdE P _ _ c _ _ at h
+      cases h <;> simp_all [Config.allCmds, Stmt.allCmds, CmdExt.isNotAssert]
+  | step_seq_inner _ ih => exact ih hna.1
+  | step_block_body _ ih => exact ih hna
+  | _ => exact .inl rfl
+
+omit [HasBoolOps P] in
+/-- **Small-step runs without an `assert` are closed under prefixes ending at an event.**  From
+    a configuration without an `assert` (`CmdExt.isNotAssert`), a run emitting
+    `pre ++ e :: post` has a prefix emitting `pre ++ [e]`. -/
+theorem star_prefix_noAsserts {c c' : Config P (CmdExt P)} {tr : List (Event P)}
+    (h : StepStmtStarE P EvalE c tr c') (hna : c.allCmds CmdExt.isNotAssert) :
     ∀ {pre : List (Event P)} {e : Event P} {post : List (Event P)}, tr = pre ++ e :: post →
       ∃ c'', StepStmtStarE P EvalE c (pre ++ [e]) c'' := by
   induction h with
   | refl => intro pre e post h; simp at h
   | step _ evs _ rest _ h1 _ ih =>
     intro pre e post htr
-    rcases step_emits h1 with rfl | ⟨x, rfl⟩
+    have ih := @ih (stepStmtE_preserves_allCmds _ h1 hna)
+    rcases step_emits_noAsserts h1 hna with rfl | ⟨x, rfl⟩
     · obtain ⟨c'', h''⟩ := ih (by simpa using htr)
       exact ⟨c'', by simpa using ReflTransTrace.step _ _ _ _ _ h1 h''⟩
     · cases pre with

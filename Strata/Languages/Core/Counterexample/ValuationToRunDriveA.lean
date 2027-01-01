@@ -73,17 +73,27 @@ theorem runInterp.go_succ_block {m : Type → Type} [Monad m] [InterpEffects Exp
 /-! ## Single-step run-projections for each passive/atomic head
 
 Each reduces `stepInterp (replayStepCmd π d) fuel (.stmt (.cmd (.cmd HEAD)) env)` under
-the run-projection to its `(outcome, state)` pair.  `assert`/`check`/`assume`/`cover` emit
-their snapshot event (store unchanged); `init`/`set` update the store. -/
+the run-projection to its `(outcome, state)` pair.  `check`/`assume`/`cover` emit
+their snapshot event and `assert` its check and assume snapshot events (store unchanged);
+`init`/`set` update the store. -/
 
 /-- The trace `forM` over a one-event list reduces to that single `emit` then
-    `pure ⟨⟩` (the shape `Cmd.emittedEvents` returns for assert/check/assume/cover). -/
+    `pure ⟨⟩` (the shape `Cmd.emittedEvents` returns for check/assume/cover). -/
 private theorem replayM_emit_forM_single (ev : IEvent Expression) :
     (([ev] : List (IEvent Expression)).forM (InterpEffects.emit (m := ReplayM Expression)))
       = (InterpEffects.emit (m := ReplayM Expression) ev >>= fun _ => (pure ⟨⟩ : ReplayM Expression
           PUnit)) := rfl
 
-/-- **assert single-step.**  Emits the assert snapshot event, store unchanged. -/
+/-- The trace `forM` over a two-event list reduces to the two `emit`s in order then `pure ⟨⟩`
+    (the shape `Cmd.emittedEvents` returns for assert). -/
+private theorem replayM_emit_forM_pair (ev₁ ev₂ : IEvent Expression) :
+    (([ev₁, ev₂] : List (IEvent Expression)).forM (InterpEffects.emit (m := ReplayM Expression)))
+      = (InterpEffects.emit (m := ReplayM Expression) ev₁ >>= fun _ =>
+          InterpEffects.emit (m := ReplayM Expression) ev₂ >>= fun _ =>
+            (pure ⟨⟩ : ReplayM Expression PUnit)) := rfl
+
+/-- **assert single-step.**  Emits the check snapshot event and then the assume snapshot
+    event of the same condition, store unchanged. -/
 theorem step_assert_run (π : String → Option Procedure) (fuel : Nat)
     (cfg : ReplayCfg Expression) (st : ReplayState Expression)
     (env : IEnv Expression) (label : String) (e : Expression.Expr)
@@ -93,9 +103,10 @@ theorem step_assert_run (π : String → Option Procedure) (fuel : Nat)
       = (.ok (.terminal env),
          { st with
            traceRev :=
-             (REvent.assert ⟨env.factory, env.store.get, label, e, md⟩) :: st.traceRev }) := by
+             (REvent.assume ⟨env.factory, env.store.get, label, e, md⟩) ::
+             (REvent.check ⟨env.factory, env.store.get, label, e, md⟩) :: st.traceRev }) := by
   simp only [stepInterp_stmt_cmd, replayStepCmd_cmd, stepBaseCmdStore_assert, Cmd.rEmittedEvents,
-    replayM_emit_forM_single, replayM_run_bind, replayM_run_emit_none _ _ _ hcfg]
+    replayM_emit_forM_pair, replayM_run_bind, replayM_run_emit_none _ _ _ hcfg]
   rfl
 
 /-- **check single-step.**  Emits the check snapshot event, store unchanged. -/

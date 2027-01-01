@@ -87,6 +87,8 @@ procedure unguardedDowncast(p: Parent)
   c#y := 9;
   check c#y == 9
 };
+// current cortex-verify: missing L9 error: precondition does not hold
+// current cortex-verify: extra L9 error: assertion does not hold
 #end
 
 /-! ## A cast in a CONTRACT position
@@ -113,6 +115,7 @@ procedure castInPostcondition(p: Parent) returns (r: int)
     r := 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type]
 #end
 
 -- SOUNDNESS twin: the contract cast is a real obligation, so an off-by-one postcondition has
@@ -135,6 +138,7 @@ procedure castInPostconditionWrong(p: Parent) returns (r: int)
     r := 0
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! ## Generics × casts
@@ -159,6 +163,7 @@ procedure guardedDowncastToInstantiation(base: BaseD<int>)
     check b#val == 9
   } else { }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support a cast to a non-composite type, Cortex does not support a type test against a non-composite type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A HEAP-NEUTRAL procedure
@@ -205,4 +210,6 @@ procedure heapNeutralUnguardedDowncast(p: Parent) returns (r: int)
 //                ^^^^^^^^^^ error: precondition does not hold
   r := c#y
 };
+// current cortex-verify: missing L9 error: precondition does not hold
+// current cortex-verify: extra L9 error: assertion does not hold
 #end

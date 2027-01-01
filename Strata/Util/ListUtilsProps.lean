@@ -28,6 +28,8 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.nodup_uniq`, `List.length_dedup_of_subset_le`
 * `List.length_eq_of_nodup_of_mem_iff`, `List.inj_implies_nodup`, `List.sum_size_le`
 * `List.two_le_length_of_mem_of_ne` — a list with two distinct members has at least two elements
+* `List.exists_split_of_cons_sublist` — a list that starts a sublist of `l` splits `l` at its
+  first element
 * `List.nodupB_eq_true_iff` — the linear `nodupB` check decides `Nodup`
 * `List.mem_groupValuesByKey`, `List.of_mem_groupValuesByKey` — membership in `groupValuesByKey`
 * `List.foldl_push_map`, `List.foldl_fst_toList_of_push` — folds that push onto an array
@@ -41,6 +43,11 @@ Miscellaneous list lemmas: `Forall`/`Rel₂`, `Disj`, `Subset`,
 * `List.eq_of_append_cons_eq_of_not_mem` — the parts of two lists before a first `c` are equal
 * `List.eq_of_mem_of_filterMap_eq_some` — members a duplicate-free `filterMap` maps to one value
   are equal
+* `List.mem_flatten_modify_append` — when the extended list is in bounds, a member of a flattening
+  with one list extended is exactly a member of the original flattening or the added element; and
+  its bound-free forward direction `List.mem_flatten_modify_append_of`
+* `List.dropWhile_append_stop` — `dropWhile p` on `X ++ D`, when the first element of `D` does not
+  meet `p`, is `dropWhile p` on `X` followed by `D`
 -/
 
 public section
@@ -192,6 +199,41 @@ theorem List.foldl_inv {α β : Type} (P : β → Prop) (f : β → α → β) :
   | a :: l, b, hb, hf =>
     foldl_inv P f l (f b a) (hf b a List.mem_cons_self hb)
       fun b' a' ha' => hf b' a' (List.mem_cons_of_mem _ ha')
+
+/-- For `i` in bounds, an element is in the flattening of `l` with its `i`-th list extended by
+    `e` exactly when it is in the flattening of `l` or is `e`. -/
+theorem List.mem_flatten_modify_append {α : Type} {l : List (List α)} {i : Nat} {e x : α}
+    (hi : i < l.length) :
+    x ∈ (l.modify i (· ++ [e])).flatten ↔ x ∈ l.flatten ∨ x = e := by
+  induction l generalizing i with
+  | nil => simp at hi
+  | cons a l ih =>
+    cases i with
+    | zero => simp [List.modify, List.modifyHead, or_comm, or_left_comm]
+    | succ i =>
+      simp only [List.length_cons, Nat.add_lt_add_iff_right] at hi
+      simp only [List.modify_succ_cons, List.flatten_cons, List.mem_append, ih hi, or_assoc]
+
+/-- An element of the flattening of `l` with its `i`-th list extended by `e` is in the
+    flattening of `l` or is `e`. -/
+theorem List.mem_flatten_modify_append_of {α : Type} {l : List (List α)} {i : Nat} {e x : α}
+    (h : x ∈ (l.modify i (· ++ [e])).flatten) : x ∈ l.flatten ∨ x = e := by
+  by_cases hi : i < l.length
+  · exact (List.mem_flatten_modify_append hi).1 h
+  · rw [List.modify_eq_self (by omega)] at h; exact .inl h
+
+/-- `dropWhile p` on `X ++ D`, where the first element of `D`, if any, does not meet `p`, is
+    `dropWhile p` on `X` followed by `D`. -/
+theorem List.dropWhile_append_stop {α : Type} {p : α → Bool} {X D : List α}
+    (hD : D.head?.all (! p ·) = true) : (X ++ D).dropWhile p = X.dropWhile p ++ D := by
+  rw [List.dropWhile_append]
+  split
+  · rename_i h
+    rw [List.isEmpty_iff.1 h, List.nil_append]
+    cases D with
+    | nil => rfl
+    | cons d D => rw [List.dropWhile_cons_of_neg (by simpa using hD)]
+  · rfl
 
 end -- public section
 
@@ -2900,5 +2942,12 @@ theorem List.eq_of_length_le_one {α : Type} {l : List α} (h : l.length ≤ 1) 
   | [x], _ =>
     simp only [List.mem_singleton] at ha hb
     rw [ha, hb]
+
+/-- A list that starts a sublist of `l` splits `l` at its first element. -/
+theorem List.exists_split_of_cons_sublist {α : Type} {x : α} {r l : List α}
+    (h : (x :: r).Sublist l) : ∃ l₁ l₂, l = l₁ ++ x :: l₂ ∧ r.Sublist l₂ := by
+  obtain ⟨r₁, r₂, he, hx, hr⟩ := List.cons_sublist_iff.1 h
+  obtain ⟨s₁, s₂, hs⟩ := List.append_of_mem hx
+  refine ⟨s₁, s₂ ++ r₂, by rw [he, hs]; simp, hr.trans (List.sublist_append_right _ _)⟩
 
 end

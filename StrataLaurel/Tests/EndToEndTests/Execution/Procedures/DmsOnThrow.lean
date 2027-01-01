@@ -11,10 +11,10 @@ open Strata
 
 /-! ## Regression: collected assertion failures surface in non-assertion errors
 
-When a guard-assert (precondition check) fails and is collected via
-`continuePastAssert`, a subsequent stuck expression triggers a non-assertion
-error. The thrown message must include the collected assertion failure(s) so the
-root cause is visible — not just the secondary stuck-expression error.
+When an assertion fails and is collected (assertion policy `.collect`), and the run then
+stops for another reason than an assertion (here, a loop that runs it out of fuel), the
+error is not an assertion failure. The thrown message must include the collected assertion
+failure(s) so the root cause is visible — not just the secondary error.
 
 This exercises the `dms`-on-throw branch in `runLaurelInterpretCore`. -/
 
@@ -25,26 +25,20 @@ private def hasSubstr (haystack needle : String) : Bool :=
   let block : StrataDDM.SourcedProgram :=
     #strata
     program Laurel;
-    procedure pureDiv(x: int, y: int): int
-      requires y != 0
-    {
-      return x / y
-    };
-
     procedure root() entry opaque {
-      var z: int := pureDiv(10, 0);
-    //              ^^^^^^^^^^^^^^ error: precondition does not hold
-      check z == 5
+      var z: int := 0;
+      check z == 5;
     //^^^^^^^^^^^^ error: assertion does not hold
+      while (true) invariant true { z := z + 1 }
     };
     #end
   try
-    testLaurelExecution {} block
+    testLaurelExecution { skipVerification := true, skipLaurelInterpreter := true } block
   catch e =>
     let msg := toString e
     unless hasSubstr msg "raised a non-assertion error" do
       throw <| IO.userError s!"expected 'raised a non-assertion error' in:\n{msg}"
     unless hasSubstr msg "collected assertion failures before the error:" do
       throw <| IO.userError s!"expected 'collected assertion failures' in:\n{msg}"
-    unless hasSubstr msg "precondition does not hold" do
-      throw <| IO.userError s!"expected 'precondition does not hold' in:\n{msg}"
+    unless hasSubstr msg "assertion does not hold" do
+      throw <| IO.userError s!"expected 'assertion does not hold' in:\n{msg}"

@@ -119,6 +119,166 @@ b1: in [a, o] out [r] handlers []
    blk "b1" [.instanceOfComponent "c" (v "o") (v "a") (at_ 3), .set "r" (some (v "c")) (at_ 4)]
      (.finish (at_ 5))]]
 
+/-! A sweep visits the blocks that the entry reaches in a postorder that
+depends on the jumps and the handlers only, so listing those blocks in another
+order changes neither the sets nor the number of sweeps.
+`chain n reversed` is a chain of `n + 1` blocks: `bi` branches to `b(i+1)` on
+`ci`, which no command assigns, and `bn` finishes. So `ci` is live from the
+entry to `bi`: on entry to `b0`, `c0` to `c(n-1)` are live. -/
+
+/-- A chain of `n + 1` blocks entered at `b0`, listed in control-flow order or
+reversed. -/
+def chain (n : Nat) (reversed : Bool) : Wire.Procedure :=
+  let blocks := (List.range (n + 1)).map fun i =>
+    if i == n then blk s!"b{i}" [.set "r" (some (v "x")) (at_ (2 * i))] (.finish (at_ (2 * i + 1)))
+    else blk s!"b{i}" (if i == 0 then [decl "x" 0] else [])
+      (.condGoto (v s!"c{i}") s!"b{i + 1}" s!"b{i + 1}" (at_ (2 * i + 1)))
+  let p := proc "chain" [] [("r", int)] (if reversed then blocks.reverse else blocks)
+  { p with body := p.body.map fun bd => { bd with entry := "b0" } }
+
+/-- Per label, sorted by label, the variables live on entry, live after the
+transfer and live into the covering handlers; and the number of sweeps. -/
+def facts (procedures : List Wire.Procedure) :
+    Option (List (String × List String × List String × List String) × Nat) :=
+  match program procedures with
+  | .error _ => none
+  | .ok prog => do
+    let p ← prog.procedures.head?
+    let b ← p.body
+    let (info, n) := analyzeWithSweeps p b
+    let rows := b.cfg.blocks.map fun (l, _) =>
+      (l, (info.liveInOf l).toList.mergeSort, (info.liveOutOf l).toList.mergeSort,
+        (info.handlerLiveOf l).toList.mergeSort)
+    pure (rows.mergeSort fun a b => decide (a.1 ≤ b.1), n)
+
+/-- The labels of the first procedure of `procedures`, in the order of a sweep. -/
+def order (procedures : List Wire.Procedure) : List String :=
+  match program procedures with
+  | .error e => [s!"error: {e}"]
+  | .ok prog => match prog.procedures.head? >>= (·.body) with
+    | some b => (sweepOrder b).map (·.1)
+    | none => ["error: no body"]
+
+-- Both chains elaborate, so the comparison below is not of two `none`s.
+#guard (facts [chain 30 false]).isSome
+#guard (facts [chain 30 true]).map (·.1) == (facts [chain 30 false]).map (·.1)
+#guard ((facts [chain 30 true]).bind fun (rows, _) => rows.find? (·.1 == "b0")).map (·.2.1) ==
+  some ((List.range 30).map (s!"c{·}")).mergeSort
+#guard (facts [chain 200 true]).map (·.2) == some 2
+#guard (facts [chain 200 false]).map (·.2) == some 2
+
+/-! A fact that travels along a loop's back edge. In the loop `b1 → b2 → b1`,
+`b1` branches on `c` and `b2` reads `y`, and no command assigns either, so both
+are live on entry to `b2`: `y` because `b2` reads it, and `c` only because `b2`
+jumps back to `b1`. The postorder visits `b2` before `b1`, so `c` reaches `b2`
+in the second sweep, and a third confirms the sets. The sets printed are the
+least fixpoint, which every order that visits every block reaches; listing the
+blocks in the other order changes neither the sets nor the number of sweeps. -/
+
+/-- The loop body above, entered at `b0`, listed in control-flow order or
+reversed. -/
+def backEdge (reversed : Bool) : Wire.Procedure :=
+  let blocks := [
+    blk "b0" [decl "x" 0] (.goto "b1" (at_ 1)),
+    blk "b1" [] (.condGoto (v "c") "b2" "b3" (at_ 2)),
+    blk "b2" [.set "x" (some (v "y")) (at_ 3)] (.goto "b1" (at_ 4)),
+    blk "b3" [.set "r" (some (v "x")) (at_ 5)] (.finish (at_ 6))]
+  let p := proc "backEdge" [] [("r", int)] (if reversed then blocks.reverse else blocks)
+  { p with body := p.body.map fun bd => { bd with entry := "b0" } }
+
+/--
+info: b0: in [c, y] out [c, x, y] handlers []
+b1: in [c, x, y] out [c, x, y] handlers []
+b2: in [c, y] out [c, x, y] handlers []
+b3: in [x] out [r] handlers []
+-/
+#guard_msgs in
+#eval showLive [backEdge false]
+
+#guard (facts [backEdge false]).isSome
+#guard (facts [backEdge true]).map (·.1) == (facts [backEdge false]).map (·.1)
+#guard (facts [backEdge false]).map (·.2) == some 3
+#guard (facts [backEdge true]).map (·.2) == some 3
+
+/-! The order on a small body entered at `b0`, with a loop `b1 → b2 → b1`, a
+handler `h` that covers `b2` and that no transfer reaches, and a block `u`,
+listed first, that no run reaches and that jumps to `b4`. Each block comes
+after its successors and the target of the handler that covers it (`b2` after
+`h`, `b1` after `b2` and `b4`), except along the loop's back edge `b2 → b1`;
+`u` comes last, although it is listed first. -/
+
+/-- The body of the order test. -/
+def shape : List Wire.Procedure :=
+  let p := proc "shape" [("c", .bool)] [("r", int)]
+    [blk "u" [] (.goto "b4" (at_ 2)),
+     blk "b0" [.init "e" (.named "Exn") none (at_ 0)] (.goto "b1" (at_ 1)),
+     blk "b1" [] (.condGoto (v "c") "b2" "b4" (at_ 3)),
+     blk "b2" [.call [] "fail" [] (at_ 4)] (.goto "b1" (at_ 5)),
+     blk "h" [] (.finish (at_ 6)),
+     blk "b4" [.set "r" (some (.int 1)) (at_ 7)] (.finish (at_ 8))]
+    [handler ["b2"] "e" "h"]
+  [{ p with body := p.body.map fun bd => { bd with entry := "b0" } }, throwProc]
+
+/-- info: [h, b2, b4, b1, b0, u] -/
+#guard_msgs in
+#eval IO.println (order shape)
+
+/-! The handler's block is listed first, and no transfer reaches it. Its sets
+are those of the same body listed with the handler last (the test above whose
+handler reads `a` and `e`), and the analysis takes two sweeps: the order puts
+`h` before `b1`, the block it covers. -/
+
+/-- The body of the test above whose handler reads `a` and `e`, with `h` listed
+first and the entry `b0`. -/
+def handlerFirst : List Wire.Procedure :=
+  let blocks := [
+    blk "h" [.set "o" (some (v "e")) (at_ 10), .set "r" (some (v "a")) (at_ 11)] (.finish (at_ 12)),
+    blk "b0" [decl "a" 1, .init "e" (.named "Exn") none (at_ 2), .init "o" (.named "Exn") none (at_ 3)]
+      (.goto "b1" (at_ 4)),
+    blk "b1" [.call [] "fail" [] (at_ 5), .set "a" (some (.int 2)) (at_ 6)] (.goto "b2" (at_ 7)),
+    blk "b2" [.set "r" (some (v "a")) (at_ 8)] (.finish (at_ 9))]
+  let p := proc "covered" [] [("r", int)] blocks [handler ["b1"] "e" "h"]
+  [{ p with body := p.body.map fun bd => { bd with entry := "b0" } }, throwProc]
+
+/--
+info: h: in [a, e] out [r] handlers []
+b0: in [] out [a] handlers []
+b1: in [a] out [a] handlers [a]
+b2: in [a] out [r] handlers []
+-/
+#guard_msgs in
+#eval showLive handlerFirst
+
+#guard (facts handlerFirst).map (·.2) == some 2
+
+/-! A block covered by two handlers, both listed before it, and neither reached
+by a transfer: the order counts both handlers' targets as successors of `b0`,
+so both come before it, and the analysis takes two sweeps. -/
+
+/-- The body of the two-handler test: only the second handler reads `a`. -/
+def twoHandlers : List Wire.Procedure :=
+  let blocks := [
+    blk "h1" [] (.finish (at_ 5)),
+    blk "h2" [.set "r" (some (v "a")) (at_ 6)] (.finish (at_ 7)),
+    blk "b0" [decl "a" 1, .init "e" (.named "Exn") none (at_ 2), .call [] "fail" [] (at_ 3)]
+      (.finish (at_ 4))]
+  let p := proc "two" [] [("r", int)] blocks [handler ["b0"] "e" "h1", handler ["b0"] "e" "h2"]
+  [{ p with body := p.body.map fun bd => { bd with entry := "b0" } }, throwProc]
+
+/-- info: [h1, h2, b0] -/
+#guard_msgs in
+#eval IO.println (order twoHandlers)
+
+/--
+info: h1: in [r] out [r] handlers []
+h2: in [a] out [r] handlers []
+b0: in [r] out [r] handlers [a, r]
+-/
+#guard_msgs in
+#eval showLive twoHandlers
+
+#guard (facts twoHandlers).map (·.2) == some 2
+
 end Cortex.LivenessTest
 
 end

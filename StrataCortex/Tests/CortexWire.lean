@@ -215,6 +215,123 @@ info: error: 'branchOnInt': type error: procedure branchOnInt: expression 1 has 
 #guard_msgs in
 #eval interpret branchesOnInt
 
+meta def illTypedBeside : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "good", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 90, body := some { entry := "b0", handlers := [],
+                                         blocks := [blk "b0" [.assert "a" (.bool false) none (at_ 91)] (.finish (at_ 92))] } },
+      { name := "bad", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 93, body := some { entry := "b0", handlers := [],
+                                         blocks := [blk "b0" [] (.condGoto (.int 1) "b0" "b0" (at_ 94))] } }] }
+
+/--
+info: error: 'good': type error: procedure bad: expression 1 has type int, expected bool: Impossible to unify int with bool.
+error: 'bad': type error: procedure bad: expression 1 has type int, expected bool: Impossible to unify int with bool.
+exit 3
+-/
+#guard_msgs in
+#eval match Cortex.interpretWire illTypedBeside 1000 with
+  | .error e => IO.println s!"error: {e}"
+  | .ok o => do
+    for (name, reason) in o.errors do
+      IO.println s!"error: '{name}': {reason}"
+    IO.println s!"exit {Cortex.Cli.runExitCode o}"
+
+/-- A program with a global `g`, a procedure `q` that adds `delta` to `g` and promises `g == old g + 1`,
+and `main`, which calls `q`. -/
+meta def oldInPostcondition (delta : Int) : Wire.Program :=
+  { composites := [], constrained := [],
+    globals := [{ name := "g", ty := .int, init := some (.int 0), source := at_ 190 }],
+    procedures := [
+      { name := "q", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 191, modifies := some ["g"],
+        ensures := [{ label := "inc", cond := .eq (.var "g") (.op "Int.Add" [.var "old g", .int 1]),
+                      summary := none, source := at_ 192 }],
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "g" (some (.op "Int.Add" [.var "g", .int delta])) (at_ 193)] (.finish (at_ 194))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 195,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.call [] "q" [] (at_ 196)] (.finish (at_ 197))] } }] }
+
+#guard_msgs in
+#eval interpret (oldInPostcondition 1)
+
+/-- info: 192: postcondition does not hold -/
+#guard_msgs in
+#eval interpret (oldInPostcondition 2)
+
+/-- A procedure `inc` with the input `x`, which adds `delta` to it and promises `x == old x + 1`, and `main`,
+which calls it on a variable of value 5 and asserts the result. `oldInoutParameter` makes `x` an in-out
+parameter, which the wire format, without them, cannot state. -/
+meta def oldInoutProgram (delta : Int) : Wire.Program :=
+  { composites := [], constrained := [],
+    procedures := [
+      { name := "inc", inputs := [{ name := "x", ty := .int }], outputs := [],
+        throws := none, requires := [], entry := false, source := at_ 200,
+        ensures := [{ label := "inc", cond := .eq (.var "x") (.op "Int.Add" [.var "old x", .int 1]),
+                      summary := none, source := at_ 201 }],
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "x" (some (.op "Int.Add" [.var "x", .int delta])) (at_ 202)] (.finish (at_ 203))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 204,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "y" .int (some (.int 5)) (at_ 205), .call [] "inc" [.var "y"] (at_ 206),
+                    .assert "r" (.eq (.var "y") (.int (5 + delta))) none (at_ 207)]
+            (.finish (at_ 208))] } }] }
+
+/-- The run of `oldInoutProgram delta` with the input of `inc` also its output, and the call `y := inc(y)`. -/
+meta def oldInoutParameter (delta : Int) : IO Unit :=
+  match Cortex.wireToCortexForRun (oldInoutProgram delta) with
+  | .error e => IO.println s!"invalid: {e}"
+  | .ok m =>
+    let retarget : Cortex.IRCmd → Cortex.IRCmd
+      | .call [] "inc" args md => .call [⟨"y", ()⟩] "inc" args md
+      | c => c
+    let m := m.mapProcedures fun p =>
+      if p.name == "inc" then { p with outputs := p.inputs }
+      else { p with body := p.body.map fun b =>
+        { b with cfg := { b.cfg with blocks := b.cfg.blocks.map fun (l, blk) =>
+          (l, { blk with cmds := blk.cmds.map retarget }) } } }
+    match Cortex.interpretProgram m 1000 with
+    | .error e => IO.println s!"error: {e}"
+    | .ok outcome => do
+      for d in outcome.diagnostics do
+        IO.println s!"{d.fileRange.range.start.byteIdx}: {d.message}"
+      for (name, reason) in outcome.errors do
+        IO.println s!"error: '{name}': {reason}"
+
+#guard_msgs in
+#eval oldInoutParameter 1
+
+/-- info: 201: postcondition does not hold -/
+#guard_msgs in
+#eval oldInoutParameter 3
+
+/-- A procedure `p` that increments the global `g` twice, with an assert after each that reads `old g`,
+which is the value of `g` when `p` started, and `main`, which sets `g` to 10 and calls `p`. -/
+meta def oldAfterWrites : Wire.Program :=
+  { composites := [], constrained := [],
+    globals := [{ name := "g", ty := .int, init := some (.int 0), source := at_ 210 }],
+    procedures := [
+      { name := "p", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 211, modifies := some ["g"],
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "g" (some (.op "Int.Add" [.var "g", .int 1])) (at_ 212),
+                    .assert "one" (.eq (.var "g") (.op "Int.Add" [.old (.var "g"), .int 1])) none (at_ 213),
+                    .set "g" (some (.op "Int.Add" [.var "g", .int 1])) (at_ 214),
+                    .assert "two" (.eq (.var "g") (.op "Int.Add" [.old (.var "g"), .int 1])) none (at_ 215)]
+            (.finish (at_ 216))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true,
+        source := at_ 217,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.set "g" (some (.int 10)) (at_ 218), .call [] "p" [] (at_ 219)] (.finish (at_ 220))] } }] }
+
+/-- info: 215: assertion does not hold -/
+#guard_msgs in
+#eval interpret oldAfterWrites
+
 meta def arityCaller (lhs : List String) (args : List Wire.Expr) : Wire.Program :=
   { helperProgram with procedures := helperProgram.procedures.take 1 ++
     [{ name := "caller", inputs := [], outputs := [], throws := none, requires := [], entry := false,
@@ -693,7 +810,8 @@ meta def callsEntry : Wire.Program :=
                     .assert "unreached" (.bool false) none (at_ 226)] (.finish (at_ 227))] } }] }
 
 /--
-info: error: lowering: EntriesNotCalled: call of 'a': entry procedures cannot be called
+info: error: 'a': type error: call of 'a': entry procedures cannot be called
+error: 'b': type error: call of 'a': entry procedures cannot be called
 -/
 #guard_msgs in
 #eval interpret callsEntry
@@ -761,7 +879,8 @@ meta def virtualCallsEntry : Wire.Program :=
                     .assert "unreached" (.bool false) none (at_ 237)] (.finish (at_ 238))] } }] }
 
 /--
-info: error: lowering: EntriesNotCalled: call of 'Base$get': entry procedures cannot be called
+info: error: 'Base$get': type error: call of 'Base$get': entry procedures cannot be called
+error: 'main': type error: call of 'Base$get': entry procedures cannot be called
 -/
 #guard_msgs in
 #eval interpret virtualCallsEntry
@@ -771,6 +890,104 @@ info: Cortex lowering failed: EntriesNotCalled: call of 'Base$get': entry proced
 -/
 #guard_msgs in
 #eval typeCheck virtualCallsEntry
+
+/-- A program whose `main` allocates an `A` and calls its method `m`, which has no body, statically or virtually. -/
+meta def bodilessCall (virtual : Bool) : Wire.Program :=
+  { composites := [{ name := "A", extending := [], fields := [] }],
+    constrained := [],
+    procedures := [
+      { name := "A$m", inputs := [{ name := "this", ty := .named "A" }], outputs := [], throws := none, requires := [],
+        entry := false, source := at_ 1000, body := none },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 1001,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "a" (.named "A") none (at_ 1002), .new "a" "A" (at_ 1002),
+                    if virtual then .virtualCall [] "A" "m" [.var "a"] (at_ 1003)
+                    else .call [] "A$m" [.var "a"] (at_ 1003),
+                    .assert "unreached" (.bool false) none (at_ 1004)] (.finish (at_ 1005))] } }] }
+
+/--
+info: 1003: the interpreter fails here: a call to 'A$m', which has no body to run
+error: 'main': a call to 'A$m', which has no body to run
+-/
+#guard_msgs in
+#eval interpret (bodilessCall false)
+
+/--
+info: 1003: the interpreter fails here: a call to 'A$m', which has no body to run
+error: 'main': a call to 'A$m', which has no body to run
+-/
+#guard_msgs in
+#eval interpret (bodilessCall true)
+
+/-- A program whose `main` allocates a `B`, a subclass of `A`, into a variable of type `A` and calls `m` virtually: `A$m`
+has a body, the override `B$m` has none. -/
+meta def bodilessOverride : Wire.Program :=
+  { composites := [{ name := "A", extending := [], fields := [] },
+                   { name := "B", extending := ["A"], fields := [] }],
+    constrained := [],
+    procedures := [
+      { name := "A$m", inputs := [{ name := "this", ty := .named "A" }], outputs := [], throws := none, requires := [],
+        entry := false, source := at_ 1010,
+        body := some { entry := "b0", handlers := [], blocks := [blk "b0" [] (.finish (at_ 1011))] } },
+      { name := "B$m", inputs := [{ name := "this", ty := .named "B" }], outputs := [], throws := none, requires := [],
+        entry := false, source := at_ 1012, body := none },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 1013,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "a" (.named "A") none (at_ 1014), .new "a" "B" (at_ 1014),
+                    .virtualCall [] "A" "m" [.var "a"] (at_ 1015),
+                    .assert "unreached" (.bool false) none (at_ 1016)] (.finish (at_ 1017))] } }] }
+
+/--
+info: 1015: the interpreter fails here: a call to 'B$m', which has no body to run
+error: 'main': a call to 'B$m', which has no body to run
+-/
+#guard_msgs in
+#eval interpret bodilessOverride
+
+/-! ## Inferred `throws` clauses
+
+A procedure without `throwsInferred` means exactly its `throws`: `mid` declares none, so the exception of `boom`
+that it lets escape is not thrown by `mid`, and the handler of `main` is not reached. -/
+
+meta def unmarkedThrows : Wire.Program :=
+  { composites := [{ name := "Exn", extending := [], fields := [] }],
+    constrained := [],
+    procedures := [
+      { name := "boom", inputs := [], outputs := [], throws := some "Exn", requires := [], entry := false,
+        source := at_ 900,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.init "x" (.named "Exn") none (at_ 901), .new "x" "Exn" (at_ 901),
+                    .throw (.var "x") none (at_ 902)] (.finish (at_ 903))] } },
+      { name := "mid", inputs := [], outputs := [], throws := none, requires := [], entry := false,
+        source := at_ 904,
+        body := some { entry := "b0", handlers := [], blocks := [
+          blk "b0" [.call [] "boom" [] (at_ 906)] (.finish (at_ 907))] } },
+      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 908,
+        body := some { entry := "b0", handlers := [{ covered := ["b0"], catchType := some "Exn", binder := "e", target := "h", source := at_ 909 }], blocks := [
+            blk "b0" [.init "e" (.named "Exn") none (at_ 910), .call [] "mid" [] (at_ 911),
+                      .assert "after" (.bool false) none (at_ 912)] (.finish (at_ 913)),
+            blk "h" [.assert "inHandler" (.bool false) none (at_ 914)] (.finish (at_ 915))] } }] }
+
+/--
+info: 906: call does not throw an uncaught 'Exn' does not hold
+912: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret unmarkedThrows
+
+/--
+info: 914: assertion does not hold
+-/
+#guard_msgs in
+#eval interpret { unmarkedThrows with procedures := unmarkedThrows.procedures.map fun q =>
+  if q.name == "mid" then { q with throwsInferred := true } else q }
+
+/--
+info: error: 'main': type error: cannot infer the `throws` type of procedure 'boom': it has no body. Declare the `throws` type instead.
+-/
+#guard_msgs in
+#eval interpret { unmarkedThrows with procedures := unmarkedThrows.procedures.map fun q =>
+  if q.name == "boom" then { q with throwsInferred := true, throws := none, body := none } else q }
 
 /-! ## The `external` field
 
@@ -800,6 +1017,20 @@ meta def externals (ion : Ion.Ion String) : IO Unit :=
 /-- info: [true] -/
 #guard_msgs in
 #eval externals (externalIon #[("external", .bool true)])
+
+/-- Whether the procedures of the program that `ion` encodes have an inferred `throws` clause. -/
+meta def inferredClauses (ion : Ion.Ion String) : IO Unit :=
+  match readProgram (Ion.internAndSerialize [ion]) with
+  | .error e => IO.println s!"error: {e}"
+  | .ok p => IO.println s!"{p.procedures.map (·.throwsInferred)}"
+
+/-- info: [false] -/
+#guard_msgs in
+#eval inferredClauses (externalIon #[])
+
+/-- info: [true] -/
+#guard_msgs in
+#eval inferredClauses (externalIon #[("throwsInferred", .bool true)])
 
 /-! ## Postconditions -/
 
@@ -1228,12 +1459,12 @@ meta partial def annotatedNames :
   | _ => []
 
 /-- Each variable and operator of the body of the procedure `name` of the program that the
-route to Core type-checks, the cleanup and `sharedFrontPasses false` applied to `p`, after
+route to Core type-checks, the cleanup and `frontPasses` applied to `p`, after
 `typeCheckPass`, with its type annotation. -/
 meta def sourceAnnotations (p : Wire.Program) (name : String) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex p)
   let .unordered q ← IO.ofExcept
-      (runPasses (Cleanup.pass :: sharedFrontPasses false ++ [typeCheckPass]) (.unordered m))
+      (runPasses (Cleanup.pass :: frontPasses ++ [typeCheckPass]) (.unordered m))
     | throw (IO.userError "the type checker gave an ordered program")
   for pr in q.procedures do
     if pr.name == name then
@@ -1481,10 +1712,12 @@ meta def preAt (route : HeapRoute) : IO Unit := do
 
 -- The types in a function's preconditions are rewritten as those of its body, on the route over
 -- the heap API (`ExposeRef`) as on the monolithic route. On the route over the heap API, the
--- quantifier over `$AnyComposite` becomes one over `Ref` that no `Heap.allocated` guards, which
--- Core's heap API refuses.
+-- quantifier over `$AnyComposite` becomes one over `Ref` with no guard, as it should:
+-- `$AnyComposite` is not a class, so `quantRange` (`Strata/Languages/Cortex/Semantics.lean`)
+-- ranges it over every value of the erased type. Core's heap API admits a `Ref` quantifier
+-- with or without a guard.
 /--
-info: Core type checking failed: heapWellFormed (guarded Ref quantifiers): declaration pos: the quantifier `forall o : Ref` is not guarded: guard o with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
+info: Core type checking succeeded.
 -/
 #guard_msgs in
 #eval preAt .heapApi
@@ -1550,7 +1783,7 @@ Core type checking succeeded.
 #guard_msgs in
 #eval userNullCallsAt .monolithic
 
-/-- The cleanup, `Interp.prepare` and a run of `main` on a program whose `main` allocates
+/-- The cleanup, `Interp.checkProgram` and a run of `main` on a program whose `main` allocates
 `b : Box` and asserts `same(b)`, or `true` when `calls` is false, for a function
 `same(c : t) : bool := c == c`. -/
 meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit := do
@@ -1564,11 +1797,11 @@ meta def interpretSameAt (t : Lambda.LMonoTy) (calls : Bool := true) : IO Unit :
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"same", ()⟩, inputs := [(⟨"c", ()⟩, t)], output := .bool,
       body := some (.eq Core.coreLoc c c) }
-  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
+  match Interp.checkProgram (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
   | .error (.typeError e) => IO.println s!"type error: {e}"
   | .error _ => IO.println "refused"
   | .ok q =>
-    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    let (_, tr) := Interp.runTraced q 5000 "main"
     IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
 
 -- The interpreter refuses a function over a reference type that a run evaluates, as the route
@@ -1594,7 +1827,7 @@ info: type error: function same: the interpreter does not run a function over th
 #guard_msgs in
 #eval interpretSameAt (.tcons "Array" [.int]) (calls := false)
 
-/-- The cleanup, `Interp.prepare` and a run of `main` on a program whose `main` declares
+/-- The cleanup, `Interp.checkProgram` and a run of `main` on a program whose `main` declares
 `y : int32 := 1` and asserts `inc(y) == y`, for a function `inc(v : int32) : int32 := v` that
 the interpreter inlines at values, as it does the Laurel front end's function copies. -/
 meta def interpretInc : IO Unit := do
@@ -1608,14 +1841,13 @@ meta def interpretInc : IO Unit := do
   let f : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"inc", ()⟩, inputs := [(⟨"v", ()⟩, .tcons "int32" [])],
       output := .tcons "int32" [], body := some v, attr := #[.inlineIfAllValues] }
-  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
+  match Interp.checkProgram (← IO.ofExcept (Cleanup.run { m with functions := m.functions ++ [f] })) with
   | .error (.typeError e) => IO.println s!"type error: {e}"
   | .error _ => IO.println "refused"
   | .ok q =>
-    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    let (_, tr) := Interp.runTraced q 5000 "main"
     IO.println s!"failures {(Interp.failures tr).length}, unevaluated {Interp.unevaluated tr}"
 
--- On the interpreter, `LowerCTE` lowers a function's constrained types as those of its caller.
 /-- info: failures 0, unevaluated 0 -/
 #guard_msgs in
 #eval interpretInc
@@ -1667,16 +1899,16 @@ constraint_int32_1: ✅ pass
   IO.println (TypeCheck.programAnnotsGround
     (TypeCheck.annotateOps { m with functions := m.functions ++ [incSucc] }))
 
-/-- The cleanup, `Interp.prepare` and a run of `main` of `incOverflow n` with the function
+/-- The cleanup, `Interp.checkProgram` and a run of `main` of `incOverflow n` with the function
 `incSucc`: the summaries of the failed checks. -/
 meta def interpretOverflow (n : Int) : IO Unit := do
   let m ← IO.ofExcept (wireToCortex (incOverflow n))
   let m := { m with functions := m.functions ++ [incSucc] }
-  match Interp.prepare (← IO.ofExcept (Cleanup.run m)) with
+  match Interp.checkProgram (← IO.ofExcept (Cleanup.run m)) with
   | .error (.typeError e) => IO.println s!"type error: {e}"
   | .error _ => IO.println "refused"
   | .ok q =>
-    let (_, tr) := Interp.runPreparedTraced q 5000 "main"
+    let (_, tr) := Interp.runTraced q 5000 "main"
     IO.println s!"failures {(Interp.failures tr).map (·.2)}, unevaluated {Interp.unevaluated tr}"
 
 /-- info: failures [assertion], unevaluated 0 -/
@@ -1687,7 +1919,7 @@ meta def interpretOverflow (n : Int) : IO Unit := do
 #guard_msgs in
 #eval interpretOverflow 5
 
-/-- The cleanup and `Interp.prepare` on a program whose `main` asserts `wrap(0)`, for functions
+/-- The cleanup and `Interp.checkProgram` on a program whose `main` asserts `wrap(0)`, for functions
 `wrap(n : int) : bool := ∀ o : $AnyComposite. same(o)` and `same(c : $AnyComposite) : bool`. -/
 meta def interpretWrap : IO Unit := do
   let callsWrap : Wire.Program :=
@@ -1701,10 +1933,10 @@ meta def interpretWrap : IO Unit := do
     (.app Core.coreLoc (.op Core.coreLoc ⟨"same", ()⟩ none) (.bvar Core.coreLoc 0))
   let wrap : Lambda.LFunc Core.CoreLParams :=
     { name := ⟨"wrap", ()⟩, inputs := [(⟨"n", ()⟩, .int)], output := .bool, body := some body }
-  match Interp.prepare (← IO.ofExcept (Cleanup.run { m with functions := [same, wrap] })) with
+  match Interp.checkProgram (← IO.ofExcept (Cleanup.run { m with functions := [same, wrap] })) with
   | .error (.typeError e) => IO.println s!"type error: {e}"
   | .error _ => IO.println "refused"
-  | .ok _ => IO.println "prepared"
+  | .ok _ => IO.println "accepted"
 
 -- A function that a used function names is used too.
 /--
@@ -2453,7 +2685,7 @@ meta def nullableArrayProgram : Wire.Program :=
 #eval interpret nullableArrayProgram
 
 -- On the route over the heap API, a new array of `NullableRef` takes the tag of the arrays of
--- `Ref`, the one the vocabulary declares (`heapApiArrayTagsPass`).
+-- `NullableRef`, the one the vocabulary declares (`LowerCompositesRef.heapApiVocab`).
 /-- info: Core type checking succeeded. -/
 #guard_msgs in
 #eval typeCheckHeapApi nullableArrayProgram

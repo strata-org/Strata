@@ -21,6 +21,15 @@ A `call`, a `virtualCall` and a `throw` may throw; no other command does.
 
 The outputs of the procedure are live at `finish`.
 
+The analysis sweeps over the blocks until no set grows. A sweep visits the
+blocks in postorder (`sweepOrder`), so a block's successors come before it,
+except along a back edge; so on a body without loops, whose labels are
+distinct, the sets settle in the first sweep, however the blocks are listed,
+and the analysis ends after at most two sweeps. The order changes only the
+number of sweeps: each block's step is monotone and the sets start empty, so
+every order that visits every block reaches the same sets, when the labels are
+distinct (blocks that share a label overwrite each other's sets).
+
 A `snapshot l` records the whole state, and a later `x@l` reads the value that
 `x` had there, so the snapshot reads every variable in scope (`scopeOf`): the
 parameters and each name that the body mentions. A store that only a later
@@ -137,10 +146,35 @@ def Info.liveInOf (i : Info) (l : Label) : VarSet := i.liveIn.getD l {}
 def Info.liveOutOf (i : Info) (l : Label) : VarSet := i.liveOut.getD l {}
 def Info.handlerLiveOf (i : Info) (l : Label) : VarSet := i.handlerLive.getD l {}
 
-/-- One backward sweep over the blocks. Returns the new facts, and whether any
-set grew. -/
-private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Bool :=
-  b.cfg.blocks.reverse.foldl (init := (info, false)) fun (info, grew) (l, blk) =>
+/-- The successors of each block of `b`: the targets of its transfer, and the
+target of each handler that covers it. For a repeated label, the last block
+wins (`CFG.succMapWith`). Before exceptions are lowered, a handler's block may
+have no transfer into it, so these handler edges may be the only edges into
+it. -/
+def _root_.Cortex.Body.succsWithHandlers (b : Body) : Std.HashMap Label (List Label) :=
+  CFG.succMapWith id (b.cfg.blocks.map fun (l, blk) =>
+    (l, blk.transfer.targets ++ (b.handlers.filter (·.covered.contains l)).map (·.target)))
+
+/-- The blocks in the order in which a sweep visits them: a postorder of a
+depth-first search from the entry, then from each block not yet visited, in
+list order (`CFG.reversePostorderFrom` over `Body.succsWithHandlers`,
+reversed). For a body whose labels are distinct, each block comes after the
+blocks it jumps to and the target blocks of the handlers that cover it, except
+along a back edge. Blocks the entry does not reach come after all the others.
+Every block is visited once; blocks that share a label are visited together,
+in the reverse of their list order. -/
+def sweepOrder (b : Body) : List (Label × LBlock) :=
+  let post := (CFG.reversePostorderFrom b.succsWithHandlers
+    (b.cfg.entry :: b.cfg.blocks.map (·.1))).reverse
+  let byLabel : Std.HashMap Label (List (Label × LBlock)) :=
+    b.cfg.blocks.foldl (fun m lb => m.insert lb.1 (lb :: m.getD lb.1 [])) {}
+  post.flatMap (byLabel.getD · [])
+
+/-- One backward sweep over the blocks, in the order `order`. Returns the new
+facts, and whether any set grew. -/
+private def sweep (outputs : List String) (b : Body) (order : List (Label × LBlock))
+    (info : Info) : Info × Bool :=
+  order.foldl (init := (info, false)) fun (info, grew) (l, blk) =>
     let out : VarSet := match blk.transfer with
       | .finish _ => Std.HashSet.ofList outputs
       | .condGoto _ lt lf _ | .nondetGoto lt lf _ =>
@@ -155,14 +189,17 @@ private def sweep (outputs : List String) (b : Body) (info : Info) : Info × Boo
         liveIn := info.liveIn.insert l live, liveOut := info.liveOut.insert l out
         handlerLive := info.handlerLive.insert l hl }, grew)
 
-/-- Sweep until no set grows. The sets only grow from one sweep to the next,
-so comparing sizes detects a change, and `fuel` sweeps suffice when `fuel`
-exceeds the number of (block, variable) pairs. -/
-private def iterate (outputs : List String) (b : Body) : Nat → Info → Info
-  | 0, info => info
-  | fuel + 1, info =>
-    let (info, grew) := sweep outputs b info
-    if grew then iterate outputs b fuel info else info
+/-- Sweep in the order `order` until no set grows, counting the sweeps in the
+second component. The sets only grow from one sweep to the next, so comparing
+sizes detects a change, and `fuel` sweeps suffice when `fuel` exceeds three
+times the number of (block, variable) pairs: a sweep that changes something
+adds a variable to one of a block's three sets. -/
+private def iterate (outputs : List String) (b : Body) (order : List (Label × LBlock)) :
+    Nat → Info × Nat → Info × Nat
+  | 0, r => r
+  | fuel + 1, (info, n) =>
+    let (info, grew) := sweep outputs b order info
+    if grew then iterate outputs b order fuel (info, n + 1) else (info, n + 1)
 
 /-- The variables in scope in body `b` of procedure `p`: the parameters, and
 every name that a command, a transfer, an invariant or a handler of `b`
@@ -175,11 +212,17 @@ def scopeOf (p : Procedure) (b : Body) : VarSet :=
       s).insertMany (transferUses blk.transfer)).insertMany (invariantUses b l)
   b.handlers.foldl (fun s h => s.insert h.binder.name) names
 
+/-- The live variables of body `b` of procedure `p`, and the number of sweeps
+the analysis ran: one more than the sweeps in which a set grew, unless the
+fuel ran out first. -/
+def analyzeWithSweeps (p : Procedure) (b : Body) : Info × Nat :=
+  let scope := scopeOf p b
+  iterate (p.outputs.map (·.1.name)) b (sweepOrder b)
+    (3 * b.cfg.blocks.length * (scope.size + 1) + 2) ({ scope }, 0)
+
 /-- The live variables of body `b` of procedure `p`. -/
 def analyze (p : Procedure) (b : Body) : Info :=
-  let scope := scopeOf p b
-  iterate (p.outputs.map (·.1.name)) b (3 * b.cfg.blocks.length * (scope.size + 1) + 2)
-    { scope }
+  (analyzeWithSweeps p b).1
 
 /-- The variables live after each command of `blk`, in command order, for a
 block with live-out set `out` covered by handlers with live-in `hl`, `scope`

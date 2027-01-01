@@ -41,10 +41,11 @@ def decl (x : String) (n : Nat) : Wire.Cmd := .init x int (some (.int 0)) (at_ n
 
 /-- A procedure with the body `blocks`, entered at the first block. -/
 def proc (name : String) (inputs outputs : List (String × Wire.Ty)) (blocks : List Wire.Block)
-    (handlers : List Wire.Handler := []) (entry : Bool := false) : Wire.Procedure :=
+    (handlers : List Wire.Handler := []) (entry : Bool := false) (throwsInferred : Bool := false) :
+    Wire.Procedure :=
   { name, inputs := inputs.map fun (x, ty) => { name := x, ty },
     outputs := outputs.map fun (x, ty) => { name := x, ty },
-    throws := none, requires := [], entry, source := at_ 0,
+    throws := none, throwsInferred, requires := [], entry, source := at_ 0,
     body := some { entry := (blocks.head?.map (·.label)).getD "", blocks, handlers } }
 
 /-- A handler for every exception of the `covered` blocks. -/

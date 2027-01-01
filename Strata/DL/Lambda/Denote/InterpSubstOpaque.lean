@@ -69,24 +69,74 @@ private theorem LSort.substOpaque_eq_of_toMonoTy {s : LSort}
     (h : s.toMonoTy.substOpaque σ = s.toMonoTy) : s.substOpaque σ = s :=
   LSort.toMonoTy_injective (by rw [LSort.toMonoTy_substOpaque, h])
 
-/-- A datatype value of a ground constructor whose signature `σ` leaves alone has sorts `σ`
-    leaves alone. -/
-private theorem isGroundConstr_fixed {F : Factory T}
+/-- Reading the type variables of a type `σ` leaves alone as the sort `t`, then substituting, is
+    reading them as the substituted `t`. -/
+private theorem sortAt_substOpaque {τ : LMonoTy} (hτ : τ.substOpaque σ = τ) (t : LSort) :
+    (τ.sortAt t).substOpaque σ = τ.sortAt (t.substOpaque σ) := by
+  rw [LMonoTy.sortAt_eq_substTyVars, LMonoTy.sortAt_eq_substTyVars,
+    LMonoTy.substTyVars_substOpaque, hτ]
+  rfl
+
+/-- A sort without arguments that a type `σ` leaves alone names, with its type variables read as
+    `bool`, is a sort `σ` leaves alone. -/
+private theorem sortAt_bool_fixed (hσ : σ.AvoidsBuiltins) {τ : LMonoTy}
+    (hτ : τ.substOpaque σ = τ) {n : String} (h : τ.sortAt .bool = .tcons n []) :
+    (LSort.tcons n []).substOpaque σ = .tcons n [] := by
+  have hb : ∀ s, σ "bool" ≠ some s := fun _ hs => absurd (hσ _ _ hs) (by decide)
+  match τ, h with
+  | .ftvar _, h =>
+    cases h
+    cases hs : σ "bool" with
+    | none => simp [LSort.substOpaque, hs]
+    | some s => exact absurd hs (hb s)
+  | .tcons _ [], h =>
+    cases h
+    cases hs : σ n with
+    | none => simp [LSort.substOpaque, hs]
+    | some s =>
+      simp only [LMonoTy.substOpaque, hs, Option.map_some, Option.getD_some] at hτ
+      simp [LSort.substOpaque, hs, LSort.toMonoTy_injective (s := s) (t := .tcons n []) hτ]
+  | .tcons _ (_ :: _), h => simp [LMonoTy.sortAt, LMonoTy.sortAt.map] at h
+
+/-- The datatype value of a ground constructor whose signature `σ` leaves alone, with its sorts
+    substituted, is a datatype value of that constructor at a datatype sort exactly when the
+    value is. -/
+private theorem isGroundConstr_substOpaque (hσ : σ.AvoidsBuiltins) {F : Factory T}
     (hF : F.SigsFixedBy σ) {n : String} {as : List LSort} {s : LSort}
     (h : F.isGroundConstr n as s = true) :
-    s.substOpaque σ = s ∧ LSort.substOpaque.map σ as = as := by
-  obtain ⟨f, hf, -, hout, hin⟩ := FactoryG.exists_of_isGroundConstr h
+    F.isGroundConstr n (LSort.substOpaque.map σ as) (s.substOpaque σ) = true ∧
+      (s.substOpaque σ).isDataSort = s.isDataSort := by
+  obtain ⟨f, hf, hc, hout, hin⟩ := FactoryG.exists_of_isGroundConstr h
   have hfix := hF f (FactoryG.getElem?_is_some_implies_mem hf)
-  refine ⟨LSort.substOpaque_eq_of_toMonoTy (hout ▸ hfix _ List.mem_cons_self), ?_⟩
-  have hall : ∀ a ∈ as, a.substOpaque σ = a := fun a ha =>
-    LSort.substOpaque_eq_of_toMonoTy (hfix _ (List.mem_cons_of_mem _ (by
-      rw [hin]; exact List.mem_map_of_mem ha)))
-  clear hin hout hfix h
-  induction as with
-  | nil => rfl
-  | cons a as ih =>
-    simp only [LSort.substOpaque.map, hall a List.mem_cons_self,
-      ih fun b hb => hall b (List.mem_cons_of_mem _ hb)]
+  have hbool : LSort.bool.substOpaque σ = .bool := by
+    cases hs : σ "bool" with
+    | none => simp [LSort.substOpaque, hs]
+    | some s => exact absurd (hσ _ _ hs) (by decide)
+  have hp : (s.substOpaque σ).paramSort = s.paramSort.substOpaque σ ∧
+      (s.substOpaque σ).isDataSort = s.isDataSort := by
+    match s, hout with
+    | .tcons _ (_ :: _), _ => simp [LSort.substOpaque, LSort.substOpaque.map, LSort.paramSort,
+        LSort.isDataSort]
+    | .tcons _ [], hout =>
+      rw [sortAt_bool_fixed hσ (hfix _ List.mem_cons_self) hout]
+      exact ⟨hbool.symm, rfl⟩
+    | .bitvec _, _ => exact ⟨hbool.symm, rfl⟩
+  refine ⟨?_, hp.2⟩
+  have hins : ∀ ts : List LMonoTy, (∀ t ∈ ts, t.substOpaque σ = t) →
+      LSort.substOpaque.map σ (ts.map (·.sortAt s.paramSort)) =
+        ts.map (·.sortAt (s.paramSort.substOpaque σ)) := by
+    intro ts hts
+    induction ts with
+    | nil => rfl
+    | cons t ts ih =>
+      simp only [List.map_cons, LSort.substOpaque.map, List.cons.injEq]
+      exact ⟨sortAt_substOpaque (hts t List.mem_cons_self) _,
+        ih fun u hu => hts u (List.mem_cons_of_mem _ hu)⟩
+  simp only [FactoryG.isGroundConstr, hf, hc, hp.1, Bool.true_and, Bool.and_eq_true,
+    decide_eq_true_eq]
+  refine ⟨?_, ?_⟩
+  · rw [← sortAt_substOpaque (hfix _ List.mem_cons_self), hout]
+  · rw [← hin, hins _ fun t ht => hfix t (List.mem_cons_of_mem _ ht)]
 
 mutual
 /-- **A well-typed constant whose datatype values name constructors of `F`, whose signatures `σ`
@@ -114,10 +164,10 @@ theorem LConst.ctorsIn_substOpaque (hσ : σ.AvoidsBuiltins) {F : Factory T}
   | .dataConst n as s ⟨es⟩, hw, hc => by
     simp only [LConst.wt, Bool.and_eq_true] at hw
     simp only [LConst.ctorsIn, Bool.and_eq_true] at hc
-    obtain ⟨hs, has⟩ := isGroundConstr_fixed hF hc.1
+    obtain ⟨hg, hd⟩ := isGroundConstr_substOpaque hσ hF hc.1
     have h := LConst.ctorsInArgs_substOpaque hσ hF as es hw.2 hc.2
-    simp only [LConst.dataSortsKept, LConst.substOpaque, LConst.ctorsIn, Bool.and_eq_true, hs, has]
-    exact ⟨⟨hw.1, h.1⟩, hc.1, h.2⟩
+    simp only [LConst.dataSortsKept, LConst.substOpaque, LConst.ctorsIn, Bool.and_eq_true, hd]
+    exact ⟨⟨hw.1, h.1⟩, hg, h.2⟩
 /-- `LConst.ctorsIn_substOpaque` for the entries of a map literal. -/
 theorem LConst.ctorsInEntries_substOpaque (hσ : σ.AvoidsBuiltins) {F : Factory T}
     (hF : F.SigsFixedBy σ) : ∀ (k v : LSort) (es : List (LConst × LConst)),

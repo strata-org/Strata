@@ -38,4 +38,5 @@ procedure caller()
   var x: int := transparentWithAssert();
   check x == 0
 };
+// current cortex-verify: extra L15 error: assertion could not be proved
 #end

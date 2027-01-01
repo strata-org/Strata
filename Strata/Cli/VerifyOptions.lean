@@ -91,7 +91,7 @@ def verifyOptionsFlags : List Flag := [
   { name := "stop-on-first-error",
     help := "Exit after the first verification error. In a bug-finding mode an unreachable assertion counts as failed but does not stop the run: it may be one dead path of a check another path reaches." },
   { name := "strict-coverage",
-    help := "Fail the run when the verification back end returns no result for a check on a reachable path. Without it, such a check reads not checked and the run exits with code 3." },
+    help := "Fail the run when the verification back end returns no result for a check on a reachable path. Without it, such a check reads not checked and the run exits with code 3. Covers the assertions and covers the program writes and a front end's copies of them, not yet the checks the Core pipeline generates (loop invariants, call-site preconditions) or copies by inlining, nor a check written twice with the same label and metadata, which one result answers." },
   { name := "use-array-theory",
     help := "Use SMT-LIB Array theory instead of axiomatized maps." },
   { name := "migrate-decl-order",
@@ -228,9 +228,10 @@ def verifyOptionsFlags : List Flag := [
       ++ "result's and each reached cover's counterexample, which adds that replay's time to "
       ++ "the run: each lift redoes per-procedure work, so the lift time grows with the number "
       ++ "of failures and reached covers times the procedure's size (600 failing assertions in "
-      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'), and may add "
-      ++ "one bounded solver call per failure or reached cover the replay reaches but cannot "
-      ++ "confirm against the axioms and distinct facts declared before its check.",
+      ++ "one procedure: 237 s under --vcgen wp with 'gating', 19 s with 'off'). Under 'gating', "
+      ++ "a counterexample is confirmed only by that replay, never by a solver's sat alone: "
+      ++ "a failure or reached cover whose replay cannot show that the model satisfies the "
+      ++ "axioms and distinct facts declared before its check is reported unknown.",
     takesArg := .arg "off|advisory|gating" },
   { name := "lean-jobs",
     help := "With --vcgen lean-comp|lean-step, how many certificates run at once (default: 1).",

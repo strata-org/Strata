@@ -53,4 +53,6 @@ procedure mult(a: int, b: int) returns (r: int)
     r := b + rest
   }
 };
+// current cortex-verify: missing L7 error: postcondition does not hold
+// current cortex-verify: extra L7 error: postcondition could not be proved
 #end

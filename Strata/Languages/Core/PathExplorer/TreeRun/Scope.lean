@@ -42,9 +42,9 @@ havocs' symbols) or of its definitions' symbols (`PointScoped`, `OblScoped`), an
 has the index of a symbol in `G` (`SymIndexIn`); a tree with this for some `G` is `TreeScoped`,
 which gives the scoping of every point (`PtScoped`, `treeScoped_ptScoped`). With `G` and the
 definitions' symbols giving each name one annotation and every check no path reached closed
-(`ClosedObl`), the run is `RunTyped`. Under the policy that never merges, a run of a body whose
-steps meet `StepRels` and `StepKnown` and skip only closed checks is `RunTyped`
-(`exploreWith_scoped`).
+(`ClosedObl`), the run is `RunTyped`. `TreeRun.ScopeAny` shows the run of a structured or CFG
+procedure `RunTyped` under any merge policy (`exploreProcWith_structured_typed`,
+`exploreProcWith_cfg_typed`).
 -/
 
 namespace Core.SymExec
@@ -102,11 +102,12 @@ private theorem cr_facts {pre : String} {st st' : PathState} (hc : CounterGrows 
   · rcases List.mem_append.1 hd' with h | h
     · exact Or.inr (hs d h).1
     · exact Or.inl h
-  · obtain ⟨e, he, hv⟩ := hx
+  · obtain ⟨e, ⟨c0, he, hce⟩, hv⟩ := hx
     rw [hch] at he
     rcases List.mem_append.1 he with h | h
     · obtain ⟨t, ht, hte⟩ := List.mem_map.1 h
-      cases hte
+      subst hte
+      cases hce
       refine Or.inr ⟨t.1, t.2.2, (hr t ht).1, (hr t ht).2, freeVars_mkSym hv, fun d hd' => ?_⟩
       rcases List.mem_append.1 hd' with h' | h'
       · intro heq
@@ -115,7 +116,7 @@ private theorem cr_facts {pre : String} {st st' : PathState} (hc : CounterGrows 
       · have := (hd.1 d h').1
         have := (hr t ht).1
         omega
-    · exact Or.inl ⟨e, h, hv⟩
+    · exact Or.inl ⟨e, ⟨c0, h, hce⟩, hv⟩
 
 /-- Every obligation of a chain lies at a point the chain's end extends. -/
 private theorem SegChain.mem_ext : ∀ {a b : Snap} {os : List Obl}, SegChain a os b →
@@ -169,28 +170,6 @@ private theorem OblScoped.mono {pre : String} {G G' : NameSet} {N M : Nat} {o : 
     (hG : NameSubset G G') (hNM : N ≤ M) : OblScoped pre G' M o :=
   ⟨h.1.mono hG hNM, h.2.mono fun x hx => hx.imp_left (hG x)⟩
 
-/-- What a live path of the run keeps, for the symbol prefix `pre`, a property `In` of
-    configurations, the havoc names `G` and the run's counter `N`: it is `PathIn` and `In` the
-    names it knows, its choices are in `G`, its counter is at most `N`, its definitions are
-    `DefForm` its counter, and none has the index of a symbol in `G`. -/
-private def LiveG {C : Type} (pre : String) (In : Lambda.Factory CoreLParams → NameSet → C → Prop)
-    (B G : NameSet) (N : Nat) (k : C × PathState) : Prop :=
-  PathIn pre B k.2 ∧ (∃ F, In F (PathKnown B k.2) k.1) ∧ NameSubset (ChVars k.2.choices) G ∧
-    k.2.next ≤ N ∧ DefForm pre k.2.next k.2.defs ∧ ∀ d ∈ k.2.defs, ¬ SymIndexIn pre G d.idx
-
-/-- The explorer's state keeps the tree scoped, for havoc names `G`: `G` holds `B` and only
-    symbols below the counter; every path still to run is `LiveG`; every point and obligation
-    of the tree is `PointScoped`/`OblScoped`; and no definition of the tree has the index of a
-    symbol in `G`. -/
-private def ScopeInvG {C σ : Type} (pre : String)
-    (In : Lambda.Factory CoreLParams → NameSet → C → Prop) (B G : NameSet) (s : DState C σ) :
-    Prop :=
-  NameSubset B G ∧ (∀ x, G x → ∃ k < s.next, ∃ name, x.1 = symIdent pre k name) ∧
-    (∀ k ∈ s.liveKeys, LiveG pre In B G s.next (k.1, k.2.1)) ∧
-    (∀ (i : Nat) n, s.nodes[i]? = some n → PointScoped pre G s.next n.startSnap ∧
-      ∀ o ∈ n.obls.toList, OblScoped pre G s.next o) ∧
-    (∀ d, TreeDef s.nodes d → ¬ SymIndexIn pre G d.idx)
-
 /-- `TreeDef` depends only on the nodes' parts. -/
 private theorem TreeDef.strip {a b : Array Node} (h : Strip a b) {d : Def} (hd : TreeDef a d) :
     TreeDef b d := by
@@ -201,49 +180,7 @@ private theorem TreeDef.strip {a b : Array Node} (h : Strip a b) {d : Def} (hd :
   have h2' : m.startDefs = n.startDefs := congrArg Prod.snd h2
   rw [h2', h3]; exact hdn
 
-/-- `ScopeInvG` carries over to a state with the same tree up to status, the same paths still
-    to run up to order and the same counter. -/
-private theorem ScopeInvG.transfer {C σ : Type} {pre : String}
-    {In : Lambda.Factory CoreLParams → NameSet → C → Prop} {B G : NameSet}
-    {s u : DState C σ} (hn : Strip u.nodes s.nodes)
-    (hk : u.liveKeys.Perm s.liveKeys) (hx : u.next = s.next) (h : ScopeInvG pre In B G s) :
-    ScopeInvG pre In B G u := by
-  obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  refine ⟨h1, hx ▸ h2, fun k hk' => hx ▸ h3 k (hk.mem_iff.1 hk'), fun i n hi => ?_,
-    fun d hd => h5 d (hd.strip hn)⟩
-  obtain ⟨m, hm, he⟩ := hn.get hi
-  obtain ⟨-, h2', h3', -, -⟩ := strip_eq he
-  rw [hx, ← h2', ← h3']
-  exact h4 i m hm
-
-/-- The keys a continuing outcome is placed with are its configuration and path state, without
-    its obligations. -/
-private theorem mem_outKeys {C : Type} {pc : List PCEntry} {o : Out C} {st : PathState} {i : Nat}
-    {k : C × PathState × Nat} (h : k ∈ outKeys pc o st i) :
-    ∃ c', o = .ok c' ∧ k = (c', { st with segment := [] }, i) := by
-  unfold outKeys at h
-  cases o with
-  | ok c' =>
-    cases hi : infeasibleStatus pc st with
-    | none =>
-      rw [hi] at h
-      exact ⟨c', rfl, List.mem_singleton.1 h⟩
-    | some _ =>
-      rw [hi] at h
-      cases h
-  | stop _ => cases h
-
-/-- A key placed for the targets `T` is a continuing target's configuration, path state without
-    obligations and node. -/
-private theorem mem_outKeys_flatMap {pc : List PCEntry}
-    {T : List (Out C × PathState × Nat × Bool)} {k : C × PathState × Nat}
-    (hk : k ∈ T.flatMap fun t => outKeys pc t.1 t.2.1 t.2.2.1) :
-    ∃ t ∈ T, ∃ c', t.1 = .ok c' ∧ k = (c', { t.2.1 with segment := [] }, t.2.2.1) := by
-  obtain ⟨t, ht, hk⟩ := List.mem_flatMap.1 hk
-  obtain ⟨c', hc, rfl⟩ := mem_outKeys hk
-  exact ⟨t, ht, c', hc, rfl⟩
-
-/-! ### Placing paths keeps the dead-branch obligations -/
+/-! ### What keeps the dead-branch obligations -/
 
 /-- A placement that keeps the dead-branch obligations. -/
 private def FrameD (g : DState C σ → Entry C σ → DState C σ) : Prop :=
@@ -257,102 +194,29 @@ private theorem foldl_frameD {g : DState C σ → Entry C σ → DState C σ} (h
     simp only [List.foldl_cons]
     exact (foldl_frameD hg ps (g s p)).trans (hg s p)
 
-/-- Under the policy that never merges, letting the paths waiting at a fork continue keeps the
-    dead-branch obligations, given that placing with fuel below `n` does. -/
-private theorem joinBranchesF_dead {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (n : Nat) (hplace : ∀ m < n, FrameD (placeF R m)) (s : DState C σ) (f : Nat) :
-    (joinBranchesF R n s f).dead = s.dead := by
-  have hpush : FrameD (fun (s : DState C σ) (p : Entry C σ) =>
-      { s with work := { p with joins := p.joins.drop 1 } :: s.work }) := fun _ _ => rfl
-  rw [joinBranchesF]
-  dsimp only
-  split
-  · rfl
-  · match n with
-    | 0 => exact foldl_frameD hpush _ _
-    | n + 1 =>
-      have hp : FrameD (fun s (p : Entry C σ) =>
-          placeF R n s { p with joins := p.joins.drop 1 }) :=
-        fun s p => hplace n (by omega) s _
-      dsimp only
-      split
-      · split
-        · split
-          · exact foldl_frameD hp _ _
-          · simp only [hpol, MergePolicy.never, Bool.not_false, ↓reduceIte]
-            exact foldl_frameD hp _ _
-        · exact foldl_frameD hp _ _
-      · exact foldl_frameD hp _ _
-
-/-- Under the policy that never merges, placing a path keeps the dead-branch obligations. -/
-private theorem placeF_dead {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never) :
-    ∀ n, FrameD (placeF R n) := by
-  intro n
-  induction n using Nat.strongRecOn with
-  | _ n ih =>
-  intro s e
-  unfold placeF
-  split
-  · rfl
-  · rfl
-  · rename_i j js m hj
-    have hjoin := joinBranchesF_dead (R := R) hpol (m + 1) (fun k hk => ih k hk)
-    split
-    · exact hjoin _ _
-    · split
-      · exact (ih m (by omega) _ { e with joins := js }).trans (hjoin _ _)
-      · rfl
-
-/-- Under the policy that never merges, ending a path keeps the dead-branch obligations. -/
-private theorem endPath_dead {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (s : DState C σ) (e : Entry C σ) (status : NodeStatus) :
-    (endPath R s e status).dead = s.dead := by
-  have h : ∀ (js : List Join) (m : Nat) (t : DState C σ),
-      (js.foldl (fun s j => joinBranchesF R m
-        { s with inBranches := s.inBranches.modify j.fork (· - 1) } j.fork) t).dead =
-        t.dead := by
-    intro js m
-    induction js with
-    | nil => intro t; rfl
-    | cons j js ih =>
-      intro t
-      simp only [List.foldl_cons]
-      exact (ih _).trans (joinBranchesF_dead (R := R) hpol m (fun k _ => placeF_dead hpol k)
-        { t with inBranches := t.inBranches.modify j.fork (· - 1) } j.fork)
-  unfold endPath
-  exact h _ _ _
-
-/-- Under the policy that never merges, placing a target keeps the dead-branch obligations. -/
-private theorem placeTarget_dead {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (e : Entry C σ) (b : Nat) (outs : Outcomes C) (mkJoin : Bool → List Join) (rid : Nat)
-    (t : Out C × PathState × Nat × Bool) (u : DState C σ) :
-    (placeTarget R e b outs mkJoin rid t u).dead = u.dead := by
-  obtain ⟨o, st, i, side⟩ := t
-  have key : ∀ (u' : DState C σ) client regions, u'.dead = u.dead →
-      (placeOutcome R u' e b (mkJoin side) o st i client regions).dead = u.dead := by
-    intro u' client regions hu
-    unfold placeOutcome
-    cases o with
-    | ok c' =>
-      cases infeasibleStatus e.st.pc st with
-      | none => exact (placeF_dead hpol _ _ _).trans hu
-      | some status => exact (endPath_dead hpol _ _ _).trans hu
-    | stop r => exact (endPath_dead hpol _ _ _).trans hu
-  unfold placeTarget
-  dsimp only
-  split <;> exact key _ _ _ (by split <;> rfl)
-
-/-- Under the policy that never merges, placing the targets of a step keeps the dead-branch
+/-- Recording the paths still to run when the run stops early keeps the dead-branch
     obligations. -/
-private theorem foldr_dead {R : Run scfg C σ} (hpol : R.pol = MergePolicy.never)
-    (e : Entry C σ) (b : Nat) (outs : Outcomes C) (mkJoin : Bool → List Join) (rid : Nat) :
-    ∀ (T : List (Out C × PathState × Nat × Bool)) (u : DState C σ),
-      (T.foldr (placeTarget R e b outs mkJoin rid) u).dead = u.dead
-  | [], _ => rfl
-  | t :: T, u => by
-    simp only [List.foldr_cons]
-    exact (placeTarget_dead hpol e b outs mkJoin rid t _).trans
-      (foldr_dead hpol e b outs mkJoin rid T u)
+private theorem markUnfinished_dead {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
+    (s : DState C σ) (status : NodeStatus) :
+    (markUnfinished sh s status true).dead = s.dead := by
+  have key : ∀ (l : List (Entry C σ)) (t : DState C σ),
+      (l.foldl (fun s e =>
+        let status := (sh.ended e.cfg).getD status
+        { s with nodes := setStatus s.nodes e.node status,
+                 ended := if true then s.ended.push (Ended.ofEntry sh e status)
+                   else s.ended }) t).dead = t.dead := by
+    intro l
+    induction l with
+    | nil => intro t; rfl
+    | cons y l ih => intro t; simp only [List.foldl_cons]; exact ih _
+  exact key _ s
+
+/-- Putting every waiting path back on the worklist keeps the dead-branch obligations. -/
+private theorem releaseWaiting_dead {C σ : Type} (s : DState C σ) :
+    (releaseWaiting s).dead = s.dead := by
+  unfold releaseWaiting
+  exact foldl_frameD (g := fun (s : DState C σ) (p : Entry C σ) =>
+    { s with work := { p with joins := [] } :: s.work }) (fun _ _ => rfl) _ _
 
 /-! ### One annotation per name across the run -/
 
@@ -371,26 +235,6 @@ public theorem ClosedObl.deadG {o : Obl} (h : ClosedObl o) (G Dg : NameSet) :
     DeadOblScoped G Dg o :=
   ⟨fun q hq p hp => (by rw [h.1 q hq] at hp; cases hp),
     fun p hp => (by rw [h.2.1] at hp; cases hp), h.2.2⟩
-
-/-- What the run keeps of annotations, for the havoc names `G` and the definitions' symbols
-    `Dg`: every definition of a path still to run or of the tree has its symbol's names in `Dg`;
-    `Dg` holds only symbols below the counter; `G` and `Dg` together give each name one
-    annotation; and every dead-branch obligation is closed (`ClosedObl`). -/
-private def TypG {C σ : Type} (pre : String) (G Dg : NameSet) (s : DState C σ) : Prop :=
-  (∀ k ∈ s.liveKeys, ∀ d ∈ k.2.1.defs, ∀ p ∈ LExpr.freeVars d.sym, Dg p) ∧
-    (∀ d, TreeDef s.nodes d → ∀ p ∈ LExpr.freeVars d.sym, Dg p) ∧
-    (∀ p, Dg p → ∃ k < s.next, ∃ nm, p.1 = symIdent pre k nm) ∧
-    KnownFunctional (fun p => G p ∨ Dg p) ∧ ∀ o ∈ s.dead, ClosedObl o
-
-/-- `TypG` carries over to a state with the same tree up to status, the same paths still to run
-    up to order, the same counter and the same dead-branch obligations. -/
-private theorem TypG.transfer {C σ : Type} {pre : String} {G Dg : NameSet}
-    {s u : DState C σ} (hn : Strip u.nodes s.nodes)
-    (hk : u.liveKeys.Perm s.liveKeys) (hx : u.next = s.next) (hd : u.dead = s.dead)
-    (h : TypG pre G Dg s) : TypG pre G Dg u := by
-  obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  exact ⟨fun k hk' => h1 k (hk.mem_iff.1 hk'), fun d hd' => h2 d (hd'.strip hn), hx ▸ h3, h4,
-    hd ▸ h5⟩
 
 /-- Opening a join keeps the dead-branch obligations. -/
 private theorem openJoin_dead {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
@@ -420,308 +264,6 @@ private instance (c : ExploreCfg) : StepRel c ChSuf where
     · exact h o' ho', List.suffix_refl _⟩
   name _ _ _ _ := ⟨id, List.suffix_refl _⟩
 
-/-- Under the policy that never merges, a step of a path still to run, of a body whose steps
-    meet `StepRels` and `StepKnown` for `In` and skip only closed checks, keeps the scoping
-    invariant, for the havoc names grown by the symbols the step draws. -/
-private theorem stepPath_scope {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
-    {In : Lambda.Factory CoreLParams → NameSet → C → Prop} (hrels : StepRels R.sh)
-    (hkn : StepKnown R.sh In) (hsk : ∀ k outs, ∀ o ∈ R.sh.skippedObls k outs, ClosedObl o)
-    (hpol : R.pol = MergePolicy.never) (hcol : R.collect = true) {B G : NameSet}
-    (s : DState C σ) (e : Entry C σ) (hs : s.WF)
-    (he : ∀ j ∈ e.joins, j.fork < s.waiting.size) (hI : ScopeInvG scfg.pre In B G s)
-    {Dg : NameSet} (hT : TypG scfg.pre G Dg s) (hE : LiveG scfg.pre In B G s.next (e.cfg, e.st))
-    (hE7 : ∀ d ∈ e.st.defs, ∀ p ∈ LExpr.freeVars d.sym, Dg p) :
-    s.next ≤ (stepPath R s e).next ∧ ∃ G' Dg', NameSubset G G' ∧
-      ScopeInvG scfg.pre In B G' (stepPath R s e) ∧ TypG scfg.pre G' Dg' (stepPath R s e) := by
-  have hend : ∀ status, s.next ≤ (endPath R s e status).next ∧
-      ∃ G' Dg', NameSubset G G' ∧ ScopeInvG scfg.pre In B G' (endPath R s e status) ∧
-        TypG scfg.pre G' Dg' (endPath R s e status) := fun status => by
-    obtain ⟨hn, -, hl⟩ := endPath_keys hpol hcol s e status hs
-    have hx := (endPath_frame (R := R) hpol s e status).2
-    exact ⟨Nat.le_of_eq hx.symm, G, Dg, nsub_refl _,
-      hI.transfer (hn ▸ strip_setStatus _ _ _) hl hx,
-      hT.transfer (hn ▸ strip_setStatus _ _ _) hl hx (endPath_dead hpol s e status)⟩
-  obtain ⟨hE1, hE2, hE3, hE4, hE5, hE6⟩ := hE
-  unfold stepPath
-  split
-  · exact hend _
-  · split
-    · exact hend _
-    · rename_i b _
-      dsimp only
-      generalize houts : R.sh.step (b + 1) e.cfg scfg (stepInput R.sh e.cfg e.st s.next)
-        = outs
-      split
-      · exact hend _
-      -- The step's facts, from a start with the path's choices, definitions and condition.
-      have hrel : ∀ (Rl : PathState → PathState → Prop) [StepRel scfg Rl],
-          ∀ o ∈ outs, Rl (stepInput R.sh e.cfg e.st s.next) o.2 := by
-        intro Rl _
-        rw [← houts]
-        exact (hrels (b + 1) e.cfg _).1 Rl
-      have hagree : ∀ o ∈ outs, ∀ o' ∈ outs,
-          o.2.choices = o'.2.choices ∧ o.2.defs = o'.2.defs := by
-        rw [← houts]
-        exact (hrels (b + 1) e.cfg _).2
-      obtain ⟨F, hE2⟩ := hE2
-      have hK : ∀ o ∈ outs, PathIn scfg.pre B o.2 ∧
-          (∀ k', o.1 = .ok k' → In F (PathKnown B o.2) k') := by
-        intro o ho
-        rw [← houts] at ho
-        exact hkn F B (b + 1) e.cfg e.st s.next hE4 hE2 hE1 o ho
-      have hsn : (stepInput R.sh e.cfg e.st s.next).next = s.next := rfl
-      have hCr := hrel (CounterGrows scfg.pre)
-      have hGr := hrel Grows
-      have hCS := hrel ChSuf
-      have hD0 : DefForm scfg.pre s.next e.st.defs := hE5.mono hE4
-      have hcr : ∀ o ∈ outs, _ := fun o ho => cr_facts (hCr o ho) hD0
-      -- The obligations a step records.
-      have hob : ∀ o ∈ outs, ∀ ob ∈ o.2.segment, OblIn scfg.pre B ob ∧
-          ob.choices <:+ o.2.choices ∧ ob.defs <:+ o.2.defs := by
-        intro o ho ob hob
-        refine ⟨(hK o ho).1.segment ob hob, (hCS o ho).1 (fun _ h => by cases h) ob hob, ?_⟩
-        obtain ⟨new, h1, h2⟩ := hGr o ho
-        have : o.2.segment = new := by rw [h1]; exact List.append_nil _
-        rw [this] at hob
-        exact (h2.mem_ext ob hob).2
-      have hN : s.next ≤ (recordStep R s e outs).next ∧
-          ∀ x ∈ outs, x.2.next ≤ (recordStep R s e outs).next := by
-        unfold recordStep
-        exact foldl_max_le _ (fun n x => ⟨Nat.le_max_left _ _, Nat.le_max_right _ _⟩) outs _
-      let G' : NameSet := fun x => G x ∨ ∃ o ∈ outs, ChVars o.2.choices x
-      have hGG : NameSubset G G' := fun x h => Or.inl h
-      -- A havoc name of `G'` is one of `G`, or a symbol a step's outcome drew.
-      have hGo : ∀ x, G' x → G x ∨ ∃ o ∈ outs, ∃ k name, s.next ≤ k ∧ k < o.2.next ∧
-          x.1 = symIdent scfg.pre k name ∧ ∀ d ∈ o.2.defs, d.idx ≠ k := by
-        intro x hx
-        rcases hx with hx | ⟨o, ho, hx⟩
-        · exact Or.inl hx
-        · rcases (hcr o ho).2.2 x hx with h | ⟨k, name, h1, h2, h3, h4⟩
-          · exact Or.inl (hE3 x h)
-          · exact Or.inr ⟨o, ho, k, name, h1, h2, h3, h4⟩
-      -- An index below the counter not that of a symbol in `G` is not that of one in `G'`.
-      have hold : ∀ k, k < s.next → ¬ SymIndexIn scfg.pre G k → ¬ SymIndexIn scfg.pre G' k := by
-        intro k hk hng ⟨x, name, hx, hxe⟩
-        rcases hGo x hx with h | ⟨o, ho, k', name', h1, -, h3, -⟩
-        · exact hng ⟨x, name, h, hxe⟩
-        · have := symIdent_index_inj _ _ _ _ _ (hxe.symm.trans h3)
-          omega
-      -- No definition of an outcome has the index of a symbol in `G'`.
-      have hdisj : ∀ o ∈ outs, ∀ d ∈ o.2.defs, ¬ SymIndexIn scfg.pre G' d.idx := by
-        intro o ho d hd
-        rcases (hcr o ho).2.1 d hd with hd0 | hge
-        · exact hold _ (Nat.lt_of_lt_of_le (hE5.1 d hd0).1 hE4) (hE6 d hd0)
-        · intro ⟨x, name, hx, hxe⟩
-          rcases hGo x hx with h | ⟨o', ho', k, name', h1, -, h3, h4⟩
-          · obtain ⟨k', hk', name'', h'⟩ := hI.2.1 x h
-            have := symIdent_index_inj _ _ _ _ _ (hxe.symm.trans h')
-            omega
-          · have hk := symIdent_index_inj _ _ _ _ _ (hxe.symm.trans h3)
-            exact h4 d (by rw [← (hagree o ho o' ho').2]; exact hd) hk
-      have hw2 : (recordStep R s e outs).WF := hs
-      obtain ⟨_, hw3, _, hj3⟩ := openJoin_ok R.sh (recordStep R s e outs) e outs hw2 he
-      obtain ⟨hn3, _, hk3⟩ := openJoin_tree R.sh (recordStep R s e outs) e outs
-      have hf3 := openJoin_frame R.sh (recordStep R s e outs) e outs
-      have hd3 : (openJoin R.sh (recordStep R s e outs) e outs).1.dead =
-          s.dead ++ R.sh.skippedObls e.cfg outs := by
-        rw [openJoin_dead]
-        rfl
-      generalize (recordStep R s e outs).next = N at hN hf3
-      generalize hoj : openJoin R.sh (recordStep R s e outs) e outs = oj at hw3 hj3 hn3 hk3 hf3 hd3
-      obtain ⟨s3, mkJoin⟩ := oj
-      dsimp only at hw3 hj3 hn3 hk3 hf3 hd3 ⊢
-      have hn3' : s3.nodes = s.nodes := hn3
-      have hk3' : s3.liveKeys = s.liveKeys := by unfold DState.liveKeys; rw [hk3]; rfl
-      have hx3' : s3.next = N := hf3.2
-      obtain ⟨pc1, pc2⟩ := placeInTree_content s.nodes e outs
-      rw [hn3']
-      generalize placeInTree s.nodes e outs = pt at pc1 pc2
-      obtain ⟨nodes, targets⟩ := pt
-      dsimp only at pc1 pc2 ⊢
-      have hw4 : ({ s3 with nodes } : DState C σ).WF := hw3
-      obtain ⟨-, -, -, f4⟩ := foldr_keys hpol hcol e b outs mkJoin s.nextRegion
-        s3.waiting.size hj3 targets { s3 with nodes } hw4 rfl
-      have f1 := foldr_strip hpol hcol e b outs mkJoin s.nextRegion s3.waiting.size hj3 targets
-        { s3 with nodes } hw4 rfl
-      obtain ⟨g1, -, -⟩ := foldr_fresh hpol hcol e b outs mkJoin s.nextRegion
-        s3.waiting.size hj3 targets { s3 with nodes } hw4 rfl
-      have f5 := foldr_dead hpol e b outs mkJoin s.nextRegion targets { s3 with nodes }
-      generalize targets.foldr (placeTarget R e b outs mkJoin s.nextRegion) { s3 with nodes } = u
-        at f1 f4 g1 f5 ⊢
-      have hu : u.next = N := g1.trans hx3'
-      have hud : u.dead = s.dead ++ R.sh.skippedObls e.cfg outs := f5.trans hd3
-      have hk4 : u.liveKeys.Perm
-          (targets.flatMap (fun t => outKeys e.st.pc t.1 t.2.1 t.2.2.1) ++ s.liveKeys) := by
-        have : ({ s3 with nodes } : DState C σ).liveKeys = s3.liveKeys := rfl
-        rw [this, hk3'] at f4
-        exact f4
-      -- The names an outcome knows are in `G'` or its definitions'.
-      have hkn : ∀ o ∈ outs, ∀ (chs : List Choice) (defs : List Def), chs <:+ o.2.choices →
-          NameSubset (KnownNames B chs defs) (fun x => G' x ∨ DefVars defs x) := by
-        intro o ho chs defs hc x hx
-        rcases hx with hx | hx | hx
-        · exact Or.inl (Or.inl (hI.1 x hx))
-        · obtain ⟨e', he', hv⟩ := hx
-          exact Or.inl (Or.inr ⟨o, ho, e', hc.subset he', hv⟩)
-        · exact Or.inr hx
-      -- A new obligation is `OblScoped`.
-      have hoblG : ∀ o ∈ outs, ∀ ob ∈ o.2.segment, OblScoped scfg.pre G' N ob := by
-        intro o ho ob hob'
-        obtain ⟨⟨h1, h2, h3⟩, hc, hd⟩ := hob o ho ob hob'
-        have hsub := hkn o ho ob.choices ob.defs hc
-        exact ⟨⟨fun p hp => (h1 p hp).mono hsub,
-          fun newer d older he' => ((h3 newer d older he').1).mono
-            (hkn o ho ob.choices older hc),
-          ((hcr o ho).1.suffix hd).mono (hN.2 o ho)⟩, h2.mono hsub⟩
-      -- An outcome's point is `PointScoped`.
-      have hptG : ∀ o ∈ outs, PointScoped scfg.pre G' N o.2.snap := by
-        intro o ho
-        have hp := (hK o ho).1
-        exact ⟨fun p hp' => (hp.pc p hp').mono (hkn o ho _ _ (List.suffix_refl _)),
-          fun newer d older he' => ((hp.defs newer d older he').1).mono
-            (hkn o ho _ older (List.suffix_refl _)),
-          (hcr o ho).1.mono (hN.2 o ho)⟩
-      let Dg' : NameSet := fun p => Dg p ∨ ∃ o ∈ outs, DefVars o.2.defs p
-      -- The names of the path the step starts from are in `G` or `Dg`.
-      have hKe : ∀ q, PathKnown B e.st q → G q ∨ Dg q := by
-        intro q hq
-        rcases hq with hq | hq | ⟨d, hd, hq⟩
-        · exact Or.inl (hI.1 q hq)
-        · exact Or.inl (hE3 q hq)
-        · exact Or.inr (hE7 d hd q hq)
-      -- A name of `G'` or `Dg'` is one of `G` or `Dg`, or one an outcome knows at an index from
-      -- the counter on.
-      have hnew : ∀ q, (G' q ∨ Dg' q) → (G q ∨ Dg q) ∨ ∃ o ∈ outs, PathKnown B o.2 q ∧
-          ∃ k, s.next ≤ k ∧ ∃ nm, q.1 = symIdent scfg.pre k nm := by
-        intro q hq
-        rcases hq with (hq | ⟨o, ho, hq⟩) | (hq | ⟨o, ho, ⟨d, hd, hq⟩⟩)
-        · exact Or.inl (Or.inl hq)
-        · rcases (hcr o ho).2.2 q hq with h | ⟨k, nm, h1, -, h3, -⟩
-          · exact Or.inl (Or.inl (hE3 q h))
-          · exact Or.inr ⟨o, ho, Or.inr (Or.inl hq), k, h1, nm, h3⟩
-        · exact Or.inl (Or.inr hq)
-        · rcases (hcr o ho).2.1 d hd with hd0 | hge
-          · exact Or.inl (Or.inr (hE7 d hd0 q hq))
-          · obtain ⟨ty, nm, hsy⟩ := ((hcr o ho).1.1 d hd).2
-            rw [hsy] at hq
-            exact Or.inr ⟨o, ho, Or.inr (Or.inr ⟨d, hd, hsy ▸ hq⟩), d.idx, hge, nm,
-              freeVars_mkSym hq⟩
-      -- A name of `G` or `Dg` is at an index below the counter.
-      have hlow : ∀ q, (G q ∨ Dg q) → ∃ k < s.next, ∃ nm, q.1 = symIdent scfg.pre k nm := by
-        intro q hq
-        rcases hq with hq | hq
-        · exact hI.2.1 q hq
-        · exact hT.2.2.1 q hq
-      refine ⟨hu ▸ hN.1, G', Dg', hGG, ⟨fun x hx => Or.inl (hI.1 x hx), ?_, ?_, ?_, ?_⟩,
-        ?_, ?_, ?_, ?_, ?_⟩
-      · intro x hx
-        rw [hu]
-        rcases hGo x hx with h | ⟨o, ho, k, name, -, h2, h3, -⟩
-        · obtain ⟨k, hk, name, h'⟩ := hI.2.1 x h
-          exact ⟨k, by omega, name, h'⟩
-        · exact ⟨k, Nat.lt_of_lt_of_le h2 (hN.2 o ho), name, h3⟩
-      · intro k hk
-        rw [hu]
-        rcases List.mem_append.1 (hk4.mem_iff.1 hk) with h | h
-        · obtain ⟨t, ht, c', hc', rfl⟩ := mem_outKeys_flatMap h
-          have hto : (t.1, t.2.1) ∈ outs := pc2 t ht
-          have hpk := hK _ hto
-          refine ⟨⟨hpk.1.pc, (fun _ h => by cases h), hpk.1.defs, hpk.1.memo, hpk.1.kfun,
-            hpk.1.below, hpk.1.types, hpk.1.defFv⟩,
-            ⟨F, hpk.2 c' hc'⟩, fun x hx => Or.inr ⟨_, hto, hx⟩, hN.2 _ hto, (hcr _ hto).1,
-            hdisj _ hto⟩
-        · obtain ⟨l1, l2, l3, l4, l5, l6⟩ := hI.2.2.1 k h
-          exact ⟨l1, l2, fun x hx => hGG x (l3 x hx), Nat.le_trans l4 hN.1, l5,
-            fun d hd => hold _ (Nat.lt_of_lt_of_le (l5.1 d hd).1 l4) (l6 d hd)⟩
-      · intro i n hn
-        obtain ⟨m, hm, hem⟩ := f1.get hn
-        obtain ⟨-, h2, h3, -, -⟩ := strip_eq hem
-        rw [hu, ← h2, ← h3]
-        rcases pc1 i m hm with ⟨n0, hn0, hs0, ho0⟩ | ⟨o, ho, hs0, ho0⟩
-        · obtain ⟨q1, q2⟩ := hI.2.2.2.1 i n0 hn0
-          refine ⟨hs0 ▸ q1.mono hGG (by omega), fun ob hob' => ?_⟩
-          rcases ho0 ob hob' with h | ⟨o, ho, h⟩
-          · exact (q2 ob h).mono hGG (by omega)
-          · exact hoblG o ho ob h
-        · exact ⟨hs0 ▸ hptG o ho, fun ob hob' => hoblG o ho ob (ho0 ob hob')⟩
-      · intro d hd
-        obtain ⟨i, m, hm, hdm⟩ := hd.strip f1
-        rcases pc1 i m hm with ⟨n0, hn0, hs0, ho0⟩ | ⟨o, ho, hs0, ho0⟩
-        · have hold' : ∀ d', TreeDef s.nodes d' → ¬ SymIndexIn scfg.pre G' d'.idx := by
-            intro d' ⟨i', n', hn', hd'⟩
-            have hlt : d'.idx < s.next := by
-              obtain ⟨q1, q2⟩ := hI.2.2.2.1 i' n' hn'
-              rcases hd' with hd' | ⟨o', ho', hd'⟩
-              · exact (q1.2.2.1 d' hd').1
-              · exact ((q2 o' ho').1.2.2.1 d' hd').1
-            exact hold _ hlt (hI.2.2.2.2 d' ⟨i', n', hn', hd'⟩)
-          rcases hdm with hdm | ⟨ob, hob', hdm⟩
-          · have : m.startDefs = n0.startDefs := congrArg Prod.snd hs0
-            exact hold' d ⟨i, n0, hn0, Or.inl (this ▸ hdm)⟩
-          · rcases ho0 ob hob' with h | ⟨o, ho, h⟩
-            · exact hold' d ⟨i, n0, hn0, Or.inr ⟨ob, h, hdm⟩⟩
-            · exact hdisj o ho d ((hob o ho ob h).2.2.subset hdm)
-        · rcases hdm with hdm | ⟨ob, hob', hdm⟩
-          · have : m.startDefs = o.2.defs := congrArg Prod.snd hs0
-            exact hdisj o ho d (this ▸ hdm)
-          · exact hdisj o ho d ((hob o ho ob (ho0 ob hob')).2.2.subset hdm)
-
-      · -- Every path still to run has its definitions' symbols in `Dg'`.
-        intro k hk d hd q hq
-        rcases List.mem_append.1 (hk4.mem_iff.1 hk) with h | h
-        · obtain ⟨t, ht, c', -, rfl⟩ := mem_outKeys_flatMap h
-          exact Or.inr ⟨_, pc2 t ht, d, hd, hq⟩
-        · exact Or.inl (hT.1 k h d hd q hq)
-      · -- So does every definition of the tree.
-        intro d hd q hq
-        obtain ⟨i, m, hm, hdm⟩ := hd.strip f1
-        rcases pc1 i m hm with ⟨n0, hn0, hs0, ho0⟩ | ⟨o, ho, hs0, ho0⟩
-        · rcases hdm with hdm | ⟨ob, hob', hdm⟩
-          · have : m.startDefs = n0.startDefs := congrArg Prod.snd hs0
-            exact Or.inl (hT.2.1 d ⟨i, n0, hn0, Or.inl (this ▸ hdm)⟩ q hq)
-          · rcases ho0 ob hob' with h | ⟨o, ho, h⟩
-            · exact Or.inl (hT.2.1 d ⟨i, n0, hn0, Or.inr ⟨ob, h, hdm⟩⟩ q hq)
-            · exact Or.inr ⟨o, ho, d, (hob o ho ob h).2.2.subset hdm, hq⟩
-        · rcases hdm with hdm | ⟨ob, hob', hdm⟩
-          · have : m.startDefs = o.2.defs := congrArg Prod.snd hs0
-            exact Or.inr ⟨o, ho, d, this ▸ hdm, hq⟩
-          · exact Or.inr ⟨o, ho, d, (hob o ho ob (ho0 ob hob')).2.2.subset hdm, hq⟩
-      · -- `Dg'` holds only symbols below the counter.
-        intro q hq
-        rw [hu]
-        rcases hq with hq | ⟨o, ho, d, hd, hq⟩
-        · obtain ⟨k, hk, nm, h⟩ := hT.2.2.1 q hq
-          exact ⟨k, by omega, nm, h⟩
-        · obtain ⟨hlt, ty, nm, hsy⟩ := (hcr o ho).1.1 d hd
-          rw [hsy] at hq
-          exact ⟨d.idx, Nat.lt_of_lt_of_le hlt (hN.2 o ho), nm, freeVars_mkSym hq⟩
-      · -- `G'` and `Dg'` give each name one annotation.
-        refine ⟨fun x t t' h1 h2 => ?_, fun q hq => ?_⟩
-        · rcases hnew _ h1 with h1 | ⟨o, ho, k1, n1, hk1, nm1, he1⟩ <;>
-            rcases hnew _ h2 with h2 | ⟨o', ho', k2, n2, hk2, nm2, he2⟩
-          · exact hT.2.2.2.1.1 x t t' h1 h2
-          · obtain ⟨k0, hk0, nm0, he0⟩ := hlow _ h1
-            have := symIdent_index_inj _ _ _ _ _ (he0.symm.trans he2)
-            omega
-          · obtain ⟨k0, hk0, nm0, he0⟩ := hlow _ h2
-            have := symIdent_index_inj _ _ _ _ _ (he0.symm.trans he1)
-            omega
-          · have k1' : PathKnown B o'.2 (x, t) := by
-              show KnownNames B o'.2.choices o'.2.defs (x, t)
-              rw [← (hagree o ho o' ho').1, ← (hagree o ho o' ho').2]
-              exact k1
-            exact (hK o' ho').1.kfun.1 x t t' k1' k2
-        · rcases hnew _ hq with h | ⟨o, ho, h, -⟩
-          · exact hT.2.2.2.1.2 q h
-          · exact (hK o ho).1.kfun.2 q h
-      · -- Every dead-branch obligation is closed.
-        intro o ho
-        rw [hud, ← Array.mem_toList_iff, Array.toList_appendList, List.mem_append,
-          Array.mem_toList_iff] at ho
-        rcases ho with ho | ho
-        · exact hT.2.2.2.2 o ho
-        · exact hsk e.cfg outs o ho
-
 /-- The tree is scoped for some havoc names `G` and bound `N`: every point and obligation is
     `PointScoped`/`OblScoped`, and no definition of the tree has the index of a symbol in `G`. -/
 @[expose] public def TreeScoped (pre : String) (nodes : Array Node) : Prop :=
@@ -729,16 +271,6 @@ private theorem stepPath_scope {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C
     (∀ (i : Nat) n, nodes[i]? = some n → PointScoped pre G N n.startSnap ∧
       ∀ o ∈ n.obls.toList, OblScoped pre G N o) ∧
     ∀ d, TreeDef nodes d → ¬ SymIndexIn pre G d.idx
-
-/-- `TreeScoped` depends only on the nodes' parts. -/
-private theorem TreeScoped.strip {pre : String} {a b : Array Node} (h : Strip a b)
-    (hb : TreeScoped pre b) : TreeScoped pre a := by
-  obtain ⟨G, N, h1, h2⟩ := hb
-  refine ⟨G, N, fun i n hi => ?_, fun d hd => h2 d (hd.strip h)⟩
-  obtain ⟨m, hm, he⟩ := h.get hi
-  obtain ⟨-, e2, e3, -, -⟩ := strip_eq he
-  rw [← e2, ← e3]
-  exact h1 i m hm
 
 /-- The tree and the checks no path reached are typed for some havoc names `G` and
     definitions' symbols `Dg`: the tree is scoped (as `TreeScoped`), its definitions' symbols are
@@ -776,30 +308,6 @@ private theorem RunTyped.strip {pre : String} {a b : Array Node} {un : List Obl}
   rw [← e2, ← e3]
   exact h1 i m hm
 
-/-- Recording the paths still to run when the run stops early keeps the dead-branch
-    obligations. -/
-private theorem markUnfinished_dead {scfg : ExploreCfg} {C σ : Type} (sh : ProcBodyShape scfg C)
-    (s : DState C σ) (status : NodeStatus) :
-    (markUnfinished sh s status true).dead = s.dead := by
-  have key : ∀ (l : List (Entry C σ)) (t : DState C σ),
-      (l.foldl (fun s e =>
-        let status := (sh.ended e.cfg).getD status
-        { s with nodes := setStatus s.nodes e.node status,
-                 ended := if true then s.ended.push (Ended.ofEntry sh e status)
-                   else s.ended }) t).dead = t.dead := by
-    intro l
-    induction l with
-    | nil => intro t; rfl
-    | cons y l ih => intro t; simp only [List.foldl_cons]; exact ih _
-  exact key _ s
-
-/-- Putting every waiting path back on the worklist keeps the dead-branch obligations. -/
-private theorem releaseWaiting_dead {C σ : Type} (s : DState C σ) :
-    (releaseWaiting s).dead = s.dead := by
-  unfold releaseWaiting
-  exact foldl_frameD (g := fun (s : DState C σ) (p : Entry C σ) =>
-    { s with work := { p with joins := [] } :: s.work }) (fun _ _ => rfl) _ _
-
 /-- An obligation `firstPerCheck` keeps is one of its input. -/
 private theorem mem_of_mem_firstPerCheck {o : Obl}
     {seen : Std.HashMap String (Array (MetaData Expression))} {os : List Obl}
@@ -824,162 +332,6 @@ private theorem mem_of_mem_firstPerCheck {o : Obl}
   rcases key os _ (List.mem_reverse.1 h) with h | h
   · simp at h
   · exact h
-
-/-- The result of a state `u` with the tree of a state `s` that keeps both invariants, up to
-    status, whose unreached checks are dead-branch obligations of `s`, is `RunTyped`. -/
-private theorem runTyped_of {C σ : Type} {pre : String}
-    {In : Lambda.Factory CoreLParams → NameSet → C → Prop} {B G Dg : NameSet}
-    {s u : DState C σ} (hI : ScopeInvG pre In B G s) (hT : TypG pre G Dg s)
-    (hn : Strip u.nodes s.nodes) (hd : u.dead = s.dead) :
-    RunTyped pre (done u).nodes (done u).unreached := by
-  refine RunTyped.strip hn ⟨G, Dg, s.next, hI.2.2.2.1, hI.2.2.2.2, hT.2.1, hT.2.2.2.1,
-    fun o ho => ?_⟩
-  simp only [done] at ho
-  exact hT.2.2.2.2 o (Array.mem_toList_iff.1 (hd ▸ mem_of_mem_firstPerCheck ho))
-
-/-- Under the policy that never merges, the explorer's loop over a body whose steps meet
-    `StepRels` and `StepKnown` for `In` and skip only closed checks keeps the scoping and
-    annotation invariants to its end, where the run is `RunTyped`. -/
-private theorem go_scope {scfg : ExploreCfg} {C σ : Type} {R : Run scfg C σ}
-    {In : Lambda.Factory CoreLParams → NameSet → C → Prop} (hrels : StepRels R.sh)
-    (hkn : StepKnown R.sh In) (hsk : ∀ k outs, ∀ o ∈ R.sh.skippedObls k outs, ClosedObl o)
-    (hpol : R.pol = MergePolicy.never) (hcol : R.collect = true) {B : NameSet} :
-    ∀ (fuel : Nat) (s : DState C σ), s.WF →
-      (∃ G Dg, ScopeInvG scfg.pre In B G s ∧ TypG scfg.pre G Dg s) →
-      RunTyped scfg.pre (exploreWith.go R.sh R finT fuel s).result.nodes
-        (exploreWith.go R.sh R finT fuel s).result.unreached := by
-  have hfin : ∀ (s : DState C σ) status,
-      (∃ G Dg, ScopeInvG scfg.pre In B G s ∧ TypG scfg.pre G Dg s) →
-      RunTyped scfg.pre (done (markUnfinished R.sh s status true)).nodes
-        (done (markUnfinished R.sh s status true)).unreached := by
-    intro s status ⟨G, Dg, hI, hT⟩
-    exact runTyped_of hI hT (markUnfinished_strip R.sh s status) (markUnfinished_dead _ _ _)
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro s _ hI
-    simp only [exploreWith.go, hcol]
-    exact hfin s _ hI
-  | succ fuel ih =>
-    intro s hs hI
-    simp only [exploreWith.go, hcol]
-    split
-    · exact hfin s _ hI
-    · split
-      · rename_i hwork
-        split
-        · obtain ⟨G, Dg, hI, hT⟩ := hI
-          exact runTyped_of hI hT (Strip.refl _) rfl
-        · obtain ⟨G, Dg, hI, hT⟩ := hI
-          obtain ⟨hn, -, hl⟩ := releaseWaiting_live (·.key) (fun _ _ => rfl) s hs
-          exact ih _ (releaseWaiting_ok s hs).2
-            ⟨G, Dg, hI.transfer (hn ▸ Strip.refl _) hl (releaseWaiting_frame s).2,
-              hT.transfer (hn ▸ Strip.refl _) hl (releaseWaiting_frame s).2
-                (releaseWaiting_dead s)⟩
-      · rename_i e rest hwork
-        obtain ⟨G, Dg, hI, hT⟩ := hI
-        let s0 : DState C σ := { s with work := rest }
-        have hls : s.liveKeys = e.key :: s0.liveKeys := by
-          simp [DState.liveKeys, DState.live, hwork, s0]
-        have hs0 : s0.WF := ⟨hs.1, fun x hx => hs.2 x (by
-          simp only [DState.live, hwork, List.mem_append, List.mem_cons, s0] at hx ⊢
-          rcases hx with h | h
-          · exact Or.inl (Or.inr h)
-          · exact Or.inr h)⟩
-        have he : ∀ j ∈ e.joins, j.fork < s0.waiting.size :=
-          hs.2 e (by simp [DState.live, hwork])
-        obtain ⟨h1, h2, h3, h4, h5⟩ := hI
-        have hI0 : ScopeInvG scfg.pre In B G s0 :=
-          ⟨h1, h2, fun k hk => h3 k (hls ▸ List.mem_cons_of_mem _ hk), h4, h5⟩
-        obtain ⟨t1, t2, t3, t4, t5⟩ := hT
-        have hT0 : TypG scfg.pre G Dg s0 :=
-          ⟨fun k hk => t1 k (hls ▸ List.mem_cons_of_mem _ hk), t2, t3, t4, t5⟩
-        have hE := h3 e.key (hls ▸ List.mem_cons_self ..)
-        have hE7 := t1 e.key (hls ▸ List.mem_cons_self ..)
-        have hcl0 : StepClosed R.sh (fun _ _ => False) (fun _ _ => False) :=
-          fun _ _ h => h.elim
-        obtain ⟨_, hw1, _⟩ := stepPath_ok hpol hcol hcl0 s0 e hs0 he
-        obtain ⟨-, G', Dg', -, hI', hT'⟩ :=
-          stepPath_scope hrels hkn hsk hpol hcol s0 e hs0 he hI0 hT0 hE hE7
-        exact ih _ hw1 ⟨G', Dg', hI', hT'⟩
-
-/-- **The explorer's tree is scoped** (`RunTyped`): under the policy that never merges, for a
-    body whose steps meet `StepRels` and `StepKnown` for `In` and skip only closed checks, from a
-    start with no open joins, no choices, definitions, path condition or obligations, an empty
-    memo, and a configuration `In` a set `B` of annotated names that gives each name one
-    annotation, below the start's counter. -/
-public theorem exploreWith_scoped {scfg : ExploreCfg} {C σ : Type} {sh : ProcBodyShape scfg C}
-    {In : Lambda.Factory CoreLParams → NameSet → C → Prop} (hrels : StepRels sh)
-    (hkn : StepKnown sh In) (hsk : ∀ k outs, ∀ o ∈ sh.skippedObls k outs, ClosedObl o)
-    {maxSteps : Nat} {start : Entry C σ} {cl : ExplorerClient σ} {proc : String} {B : NameSet}
-    (hj : start.joins = []) (hpc : start.st.pc = [])
-    (hch : start.st.choices = []) (hdefs : start.st.defs = []) (hseg : start.st.segment = [])
-    (hmemo : MemoSound start.st.memo start.st.defs) (hB : KnownFunctional B)
-    (hBb : ∀ p, B p → ∃ k < start.st.next, ∃ nm, p.1 = symIdent scfg.pre k nm)
-    {F : Lambda.Factory CoreLParams} (hk : In F (PathKnown B start.st) start.cfg)
-    (htypes : ∀ (y : CoreIdent) (τ : LMonoTy), start.st.types[y]? = some τ → τ.IsGround) :
-    RunTyped scfg.pre
-      (exploreWith sh maxSteps start cl .never proc).result.nodes
-      (exploreWith sh maxSteps start cl .never proc).result.unreached := by
-  have hKB : ∀ p, PathKnown B start.st p → B p := by
-    intro p hp
-    rcases hp with hp | ⟨e, he, -⟩ | ⟨d, hd, -⟩
-    · exact hp
-    · rw [hch] at he; cases he
-    · rw [hdefs] at hd; cases hd
-  have hroot : ∀ (k : Nat) (n : Node),
-      (#[{ parent := none, cond := none }] : Array Node)[k]? = some n →
-      k = 0 ∧ n = { parent := none, cond := none } := by
-    intro k n hk
-    cases k with
-    | zero =>
-      simp only [List.getElem?_toArray, List.getElem?_cons_zero, Option.some.injEq] at hk
-      exact ⟨rfl, hk.symm⟩
-    | succ k => simp at hk
-  have hm := go_scope (R := { sh, cl, pol := .never, proc }) hrels hkn hsk rfl rfl
-    (B := B) maxSteps
-    { work := [{ start with node := 0 }], nodes := #[{ parent := none, cond := none }],
-      next := start.st.next }
-    ⟨rfl, fun x hx j hjx => by
-      simp only [DState.live, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil,
-        or_false] at hx
-      subst hx; simp [hj] at hjx⟩
-    ⟨B, fun _ => False, ⟨nsub_refl _, hBb, fun k hk => ?_, fun i n hi => ?_, fun d hd => ?_⟩,
-      ⟨fun k hk d hd => ?_, fun d hd => ?_, fun p hp => hp.elim,
-        ⟨fun x t t' h1 h2 => hB.1 x t t' (h1.resolve_right id) (h2.resolve_right id),
-          fun p hp => hB.2 p (hp.resolve_right id)⟩, fun o ho => by simp at ho⟩⟩
-  · unfold exploreWith
-    exact hm
-  · simp only [DState.liveKeys, DState.live, List.flatten_nil, List.append_nil,
-      List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hk
-    subst hk
-    refine ⟨⟨(fun p hp => by simp [Entry.key, hpc] at hp),
-      (fun o ho => by simp [Entry.key, hseg] at ho),
-      (fun newer d older he => by
-        simp only [Entry.key, hdefs] at he
-        cases newer <;> simp at he), hmemo,
-      ⟨fun x t t' h1 h2 => hB.1 x t t' (hKB _ h1) (hKB _ h2), fun p hp => hB.2 p (hKB _ hp)⟩,
-      fun p hp => hBb p (hKB _ hp), htypes, fun d hd => by simp [Entry.key, hdefs] at hd⟩,
-      ⟨F, hk⟩, fun x hx => ?_, Nat.le_refl _,
-      ⟨(fun d hd => by simp [Entry.key, hdefs] at hd), by simp [Entry.key, hdefs]⟩,
-      (fun d hd => by simp [Entry.key, hdefs] at hd)⟩
-    obtain ⟨e, he, -⟩ := hx
-    simp [Entry.key, hch] at he
-  · obtain ⟨-, rfl⟩ := hroot i n hi
-    refine ⟨⟨(fun p hp => by simp [Node.startSnap] at hp),
-      (fun newer d older he => by simp [Node.startSnap] at he),
-      ⟨(fun d hd => by simp [Node.startSnap] at hd), by simp [Node.startSnap]⟩⟩,
-      (fun o ho => by simp at ho)⟩
-  · obtain ⟨i, n, hi, hd⟩ := hd
-    obtain ⟨-, rfl⟩ := hroot i n hi
-    simp at hd
-  · simp only [DState.liveKeys, DState.live, List.flatten_nil, List.append_nil,
-      List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hk
-    subst hk
-    simp [Entry.key, hdefs] at hd
-  · obtain ⟨i, n, hi, hd⟩ := hd
-    obtain ⟨-, rfl⟩ := hroot i n hi
-    simp at hd
 
 end Loop
 
@@ -1132,169 +484,39 @@ private def StoreSyms (pre : String) (n : Nat) (σ : RStore Expression) : Prop :
   ∀ x v, σ x = some v → ∃ k < n, ∃ ty name, v = mkSym pre k ty name ∧
     ∀ x' v' ty' name', σ x' = some v' → v' = mkSym pre k ty' name' → ty' = ty
 
-/-- Symbols at equal indices with equal annotations are equal, and an equality of symbols gives
-    equal indices and types. -/
-private theorem mkSym_inj {pre : String} {k k' : Nat} {ty ty' : LMonoTy} {name name' : String}
-    (h : mkSym pre k ty name = mkSym pre k' ty' name') : k = k' ∧ ty = ty' := by
-  simp only [mkSym_eq, LExpr.read.injEq, Option.some.injEq, true_and] at h
-  exact ⟨symIdent_index_inj _ _ _ _ _ h.1, h.2⟩
-
-/-- Binding a name to the symbol at the counter keeps `StoreSyms` past it. -/
-private theorem storeSyms_fresh {pre : String} {n : Nat} {σ : RStore Expression}
-    (h : StoreSyms pre n σ) (x : CoreIdent) (ty : LMonoTy) (name : String) :
-    StoreSyms pre (n + 1) (RStore.update σ x (mkSym pre n ty name)) := by
-  have hold : ∀ y w, σ y = some w → ∀ ty' name', w ≠ mkSym pre n ty' name' := by
-    intro y w hy ty' name' hw
-    obtain ⟨k, hk, ty'', name'', rfl, -⟩ := h y w hy
-    have := (mkSym_inj hw).1
-    omega
-  intro y v hy
-  unfold RStore.update at hy
-  split at hy
-  · cases hy
-    refine ⟨n, Nat.lt_succ_self _, ty, name, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
-    unfold RStore.update at hx'
-    split at hx'
-    · cases hx'; exact ((mkSym_inj hv').2).symm
-    · exact absurd hv' (hold _ _ hx' _ _)
-  · obtain ⟨k, hk, ty0, name0, rfl, huniq⟩ := h y v hy
-    refine ⟨k, by omega, ty0, name0, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
-    unfold RStore.update at hx'
-    split at hx'
-    · cases hx'
-      have := (mkSym_inj hv').1
-      omega
-    · exact huniq x' v' ty' name' hx' hv'
-
-/-- Binding a name to a term the store already holds keeps `StoreSyms`. -/
-private theorem storeSyms_copy {pre : String} {n : Nat} {σ : RStore Expression}
-    (h : StoreSyms pre n σ) (x y : CoreIdent) {v : Expression.Expr} (hv : σ y = some v) :
-    StoreSyms pre n (RStore.update σ x v) := by
-  obtain ⟨k0, hk0, ty0, name0, rfl, hu0⟩ := h y _ hv
-  intro z w hz
-  have hw : ∃ z', σ z' = some w := by
-    unfold RStore.update at hz
-    split at hz
-    · cases hz; exact ⟨y, hv⟩
-    · exact ⟨z, hz⟩
-  obtain ⟨z', hz'⟩ := hw
-  obtain ⟨k, hk, ty, name, rfl, huniq⟩ := h z' _ hz'
-  refine ⟨k, hk, ty, name, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
-  unfold RStore.update at hx'
-  split at hx'
-  · cases hx'
-    exact huniq y _ ty' name' hv hv'
-  · exact huniq x' v' ty' name' hx' hv'
-
 /-- The store a run of a procedure starts from holds only symbols, each the only one at its
     index, below the start's counter. -/
 private theorem procStartStore_syms (cfg : ExploreCfg) (p : Procedure) :
     StoreSyms cfg.pre (procStartStore cfg p).2
       (@IStore.get _ (symLang cfg) _ (procStartStore cfg p).1) := by
   letI := symLang cfg
-  unfold procStartStore
-  have hf : ∀ (formals : List (CoreIdent × LMonoTy)) (σ0 : IStore Expression) (n0 : Nat),
-      StoreSyms cfg.pre n0 σ0.get →
-      StoreSyms cfg.pre (formals.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2
-          y.1.name), x.2 + 1)) (σ0, n0)).2
-        (formals.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2 y.1.name), x.2 + 1))
-          (σ0, n0)).1.get := by
-    intro formals
-    induction formals with
-    | nil => intro _ _ h; exact h
-    | cons y ys ih =>
-      intro σ0 n0 h
-      simp only [List.foldl_cons]
-      refine ih _ _ ?_
-      rw [IStore.get_update]
-      exact storeSyms_fresh h _ _ _
-  have h0 : StoreSyms cfg.pre 0 (IStore.ofStore (fun _ => none) : IStore Expression).get :=
-    fun _ _ h => by simp at h
-  have h1 := hf (procFormals p) _ 0 h0
-  generalize (procFormals p).foldl _ _ = r at h1
-  obtain ⟨σ1, n1⟩ := r
-  dsimp only at h1 ⊢
-  have hc : ∀ (keys : List CoreIdent) (σ : IStore Expression), StoreSyms cfg.pre n1 σ.get →
-      StoreSyms cfg.pre n1 (keys.foldl (fun σ x =>
-        if p.header.outputs.keys.contains x then
-          match σ.get x with
-          | some v => σ.update (CoreIdent.mkOld x.name) v
-          | none => σ
-        else σ) σ).get := by
-    intro keys
-    induction keys with
-    | nil => intro _ h; exact h
-    | cons x xs ih =>
-      intro σ h
-      simp only [List.foldl_cons]
-      refine ih _ ?_
-      split
-      · split
-        · rename_i v hv
-          rw [IStore.get_update]
-          exact storeSyms_copy h _ x hv
-        · exact h
-      · exact h
-  exact hc _ _ h1
+  have hI : ∀ x v, (procStartStore cfg p).1.get x = some v →
+      ∃ k xt, (procFormals p)[k]? = some xt ∧ v = mkSym cfg.pre k xt.2 xt.1.name :=
+    fun _ _ h => procStartStore_inv cfg p (fun _ v => ∃ k, ∃ xt : CoreIdent × LMonoTy,
+      (procFormals p)[k]? = some xt ∧ v = mkSym cfg.pre k xt.2 xt.1.name)
+      (fun k xt hk => ⟨k, xt, hk, rfl⟩)
+      (fun _ _ _ _ h => h) h
+  intro x v hv
+  obtain ⟨k, xt, hk, rfl⟩ := hI x v hv
+  refine ⟨k, ?_, xt.2, xt.1.name, rfl, fun x' v' ty' name' hx' hv' => ?_⟩
+  · rw [procStartStore_counter]
+    exact (List.getElem?_eq_some_iff.1 hk).1
+  · obtain ⟨k', xt', hk', rfl⟩ := hI x' v' hx'
+    obtain ⟨rfl, hty⟩ := mkSym_index_ty_inj hv'
+    rw [hk] at hk'
+    cases hk'
+    exact hty.symm
 
 /-- Every term of a run's start store is a symbol of a ground type, when the formals' types
     are ground. -/
 private theorem procStartStore_ground (cfg : ExploreCfg) (p : Procedure)
     (hsig : ∀ xt ∈ procFormals p, xt.2.IsGround) :
     ∀ x v, @IStore.get _ (symLang cfg) _ (procStartStore cfg p).1 x = some v →
-      ∃ k ty name, v = mkSym cfg.pre k ty name ∧ ty.IsGround := by
-  letI := symLang cfg
-  let GS : RStore Expression → Prop := fun σ =>
-    ∀ x v, σ x = some v → ∃ k ty name, v = mkSym cfg.pre k ty name ∧ ty.IsGround
-  have hupd : ∀ σ x v, GS σ → (∃ k ty name, v = mkSym cfg.pre k ty name ∧ ty.IsGround) →
-      GS (RStore.update σ x v) := by
-    intro σ x v h hv y w hy
-    unfold RStore.update at hy
-    split at hy
-    · cases hy; exact hv
-    · exact h y w hy
-  unfold procStartStore
-  have hf : ∀ (formals : List (CoreIdent × LMonoTy)), (∀ xt ∈ formals, xt.2.IsGround) →
-      ∀ (σ0 : IStore Expression) (n0 : Nat), GS σ0.get →
-      GS (formals.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2
-          y.1.name), x.2 + 1)) (σ0, n0)).1.get := by
-    intro formals
-    induction formals with
-    | nil => intro _ _ _ h; exact h
-    | cons y ys ih =>
-      intro hg σ0 n0 h
-      simp only [List.foldl_cons]
-      refine ih (fun xt hxt => hg xt (List.mem_cons_of_mem _ hxt)) _ _ ?_
-      rw [IStore.get_update]
-      exact hupd _ _ _ h ⟨_, _, _, rfl, hg y List.mem_cons_self⟩
-  have h0 : GS (IStore.ofStore (fun _ => none) : IStore Expression).get :=
-    fun _ _ h => by simp at h
-  have h1 := hf (procFormals p) hsig _ 0 h0
-  generalize (procFormals p).foldl _ _ = r at h1
-  obtain ⟨σ1, n1⟩ := r
-  dsimp only at h1 ⊢
-  have hc : ∀ (keys : List CoreIdent) (σ : IStore Expression), GS σ.get →
-      GS (keys.foldl (fun σ x =>
-        if p.header.outputs.keys.contains x then
-          match σ.get x with
-          | some v => σ.update (CoreIdent.mkOld x.name) v
-          | none => σ
-        else σ) σ).get := by
-    intro keys
-    induction keys with
-    | nil => intro _ h; exact h
-    | cons x xs ih =>
-      intro σ h
-      simp only [List.foldl_cons]
-      refine ih _ ?_
-      split
-      · split
-        · rename_i v hv
-          rw [IStore.get_update]
-          exact hupd _ _ _ h (h x v hv)
-        · exact h
-      · exact h
-  exact hc _ _ h1
+      ∃ k ty name, v = mkSym cfg.pre k ty name ∧ ty.IsGround :=
+  fun _ _ h => procStartStore_inv cfg p
+    (fun _ v => ∃ k ty name, v = mkSym cfg.pre k ty name ∧ ty.IsGround)
+    (fun k xt hk => ⟨k, xt.2, xt.1.name, rfl, hsig xt (List.mem_of_getElem? hk)⟩)
+    (fun _ _ _ _ h => h) h
 
 /-- The declared types a run of a procedure starts with are ground, when the formals' types
     are. -/
@@ -1368,15 +590,10 @@ private theorem procStart_known (cfg : ExploreCfg) (p : Procedure) (extraNames :
       simp only [mkSym_eq, LExpr.freeVars_read_identifier, List.mem_singleton] at hq'
       subst hq'
       exact ⟨ty, rfl, hg⟩
-  have hKB : ∀ q, KnownNames B [] [] q → B q := by
-    intro q hq
-    rcases hq with hq | ⟨e, he, -⟩ | ⟨d, hd, -⟩
-    · exact hq
-    · cases he
-    · cases hd
   refine ⟨B, hB, fun q hq => ?_, fun x v hv => ⟨(hbel x v hv).1, fun q hq =>
     ⟨Or.inl ⟨x, v, hv, hq⟩, ((hbel x v hv).2 q hq).isSymName⟩⟩, hF,
-    ⟨fun x t t' h1 h2 => hB.1 x t t' (hKB _ h1) (hKB _ h2), fun q hq => hB.2 q (hKB _ hq)⟩,
+    ⟨fun x t t' h1 h2 => hB.1 x t t' (KnownNames.nil h1) (KnownNames.nil h2),
+      fun q hq => hB.2 q (KnownNames.nil hq)⟩,
     rfl, fun x v hv => ?_⟩
   · obtain ⟨k, hk, _, name, rfl, _⟩ := hBv q hq
     exact ⟨k, hk, name, rfl⟩

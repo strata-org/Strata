@@ -13,7 +13,6 @@ public import Strata.Languages.Cortex.ToCore
 public import Strata.Languages.Cortex.Pipeline
 public import Strata.Languages.Cortex.RenameApiNames
 public import Strata.Languages.Cortex.Interpreter
-public import Strata.Languages.Cortex.DirectInterpreter
 public import Strata.Languages.Cortex.Wire
 public import Strata.Languages.Cortex.JavaPrelude
 public import Strata.Languages.Cortex.Semantics

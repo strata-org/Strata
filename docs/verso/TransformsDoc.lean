@@ -278,8 +278,7 @@ across the allocator call. The optional `perFieldModel` transformation is
 experimental: it gives each named field a separately threaded table, and its
 lowering carries no soundness theorem yet. To try it in a custom pipeline, prepend
 `perFieldModel` to the order printed by `--heap-api=on --display-phases`. The
-transformation checks its admission conditions against the source program. Some
-quantified client assumptions must be omitted in the split representation.
+transformation checks its admission conditions against the source program.
 Counterexamples that need a source witness remain inconclusive. The general
 proof that the split preserves source failures is open; passing verdicts of a
 split run are marked `(outside the proved fragment)` in the output and the
@@ -329,11 +328,13 @@ extraction, SMT encoding, solver, and the result classification of
   turned into guarded programs and then into obligation programs.
 - *Symbolic evaluation* (`--vcgen symbolic`): structured bodies are partially
   evaluated, path by path, into obligations.
-- *Symbolic execution* (`--vcgen symexec[:MODE]`): structured and unstructured
-  bodies are executed on the monadic interpreter, merging paths as `MODE` says
-  (`per-path`, `merged` or `merge-above:N`; `symexec` alone merges at every
-  join). The loops of an unstructured body are first cut at their headers by
-  [CFG Loop Elimination](#cfg_loop_elim).
+- *Symbolic execution* (`--vcgen symexec[:MODE]`; [the path explorer](#path_explorer)):
+  structured and unstructured bodies are executed on the monadic interpreter, merging
+  paths as `MODE` says (`per-path`, `merged` or `merge-above:N`; `symexec` alone merges
+  at every join where the branches can be merged). The loops of an unstructured body are
+  first cut at their headers by [CFG Loop Elimination](#cfg_loop_elim). The symexec phase
+  is proved to over-approximate the checked body of every procedure under every `MODE`
+  ([Soundness](#path_explorer_soundness)).
 - *Passive VC generation* (`--vcgen usp` or `--vcgen uwp`; experimental, not yet
   proved sound): structured and unstructured bodies are lowered to control-flow
   graphs, passified, and given verification conditions in the
@@ -361,6 +362,89 @@ or `--vcgen usp` / `--vcgen uwp` (experimental, not yet proved sound). With
 they call, directly or indirectly (callees are kept for their contracts, not
 verified); without it, every procedure of the program. So one CFG body refuses the whole program, unless `--procedures`
 names only procedures that neither have a CFG body nor call one.
+
+## The Path Explorer
+%%%
+tag := "path_explorer"
+%%%
+
+The path explorer (`Strata/Languages/Core/PathExplorer.lean`) implements symbolic
+execution on Core. It runs Core's monadic interpreter one step at a time on a symbolic
+store: the formals are bound to fresh symbols, and each step extends the path's
+condition, its definitions and its obligations (one per `check` or `cover` it reaches).
+At a branch whose guard is not decided, the path forks. Where the branches meet again,
+the merge policy decides whether they merge into one path, whose differing values become
+`if guard then a else b` under fresh symbols, or stay apart. The run is a tree of paths,
+from which the symexec phase writes each procedure's obligation procedure.
+
+For intuition, the explorer is a fold over the paths of a Core body, with bookkeeping.
+A client (`ExplorerClient`) supplies the fold's state and functions: a state at the start,
+from the formals; a new state after each step, from the step's outcome; and a combined
+state at each merge, from the two sides' states. The explorer does the bookkeeping: path
+conditions and fresh symbols, the worklist of paths, forks and joins, bounds on the work
+and the number of paths, and the checks no path reaches. The verifier runs it with the
+client that keeps no state (`ExplorerClient.unit`) and uses the obligations; another
+analysis can run along as a client and get every ended path with its state
+(`exploreWith`; `StrataTest/Languages/Core/Tests/ExplorerClientTest.lean` shows the
+interface).
+
+`MODE` names the merge policy (`MergePolicy.ofMode`): `per-path` never merges, `merged`
+merges at every join where the two branches can be merged, and `merge-above:N` merges, where
+the branches can be merged, when more than `N` paths would exist otherwise.
+
+The explorer runs on programs the passes before it have prepared (`symExecRequires`): no
+calls, no structured loops, no nondeterministic guards, every `exit` inside the block it
+targets (`exitsCovered`), no polymorphic procedures, type annotations on every expression,
+and no reachable cycle in a CFG body. The symexec phase refuses a program that fails one of
+the checks it can run, and a procedure whose run stops early (a bound on work or paths).
+
+### Soundness
+%%%
+tag := "path_explorer_soundness"
+%%%
+
+Fix a procedure `q` whose body is not abstract. Write `S` for `q`'s body checked against its
+contract: its preconditions assumed, then the body, then its postconditions checked
+(`PassiveVC.verifyStmts` for a structured body; for a CFG body, the CFG `PassiveVC.verifyCFG`
+builds). Write `O` for the obligation procedure the symexec phase writes for `q`. Under every
+`MODE`, every run of `S` that fails a check has a run of `O` that fails at the same check, its
+metadata extended (`symExecPhase_checks_every_procedure`,
+`Strata/Languages/Core/PathExplorerOverapproxCFGCorrect.lean`; for structured bodies,
+`symExecPhase_checks_every_structured_procedure`,
+`Strata/Languages/Core/PathExplorerOverapproxCorrect.lean`). The run of `S` starts from an
+entry where the axioms and `distinct` declarations before `q` hold and the extra functions are
+modeled, and the run of `O` from that entry's factory and the empty store. When the phase's
+run of `q` has no obligations, it writes no `O`, and no run of `S` fails a check.
+
+For a structured body, the typing facts the proof needs of `S` (`PassiveVC.StructuredPre`)
+follow from the program's typing. For a CFG body, the theorems assume that `S` meets
+`PassiveVC.CFGPre`; deriving it from the type checker is future work.
+
+The theorems assume that the program is well typed and that no formal is named `old y` for
+any `y` (`hio`; the verifier reserves those names for the entry values of in-out
+parameters). They take three more premises:
+
+- Evaluation of the functions the program uses is sound and keeps type annotations ground
+  (`hfac`).
+- Every function call is annotated with a type the function has (an instance of its declared
+  type when the function is polymorphic), and every datatype constant names a constructor
+  (`hops`).
+- The pipeline trusts its record of the `$__` name prefixes a program uses only when the
+  record covers every `$__` name of the program (`htrust`). This holds trivially when the
+  pipeline does not trust the record (`identPrefixTrustSound_untrusted`).
+
+The `_of_typed`, `_of_noFuncs` and `_of_typeCheck` forms derive `hfac` and `hops` from the
+program's typing, under the conditions their documentation lists. The proof relates the
+explorer to Core's reference semantics, step by step and through each merge.
+
+A `cover` counts as reached when its condition holds, so the theorems make a "not
+reached" result for a `cover` sound, and say nothing about a "reached" one.
+
+The theorems are about the symexec phase alone. What they give a whole `--vcgen symexec` run
+depends on the theorems of the other phases and of the back end; the section "Deductive
+Verification through the Pipeline" of
+[Formal Reasoning about Strata Core](https://github.com/strata-org/Strata/blob/main/docs/verso/FormalReasoningDoc.lean)
+describes how phase theorems compose.
 
 ## Passive VC Generation
 %%%
@@ -392,20 +476,22 @@ pipeline is run as given.
 tag := "passive_vc_soundness"
 %%%
 
-`--vcgen usp` and `--vcgen uwp` are not yet proved sound. The phases they add, or
-extend to CFG bodies, have no correctness theorem yet; each needs one, stating that
-the phase's output verifying implies its input verifying. As results are reported per
-assertion, each is best stated per obligation: if an assertion's obligation is valid,
-and so are the obligations it rests on (none under `passiveVC` alone; a loop
-invariant's entry and maintenance checks under a cut; a callee's contract under call
+`--vcgen usp` and `--vcgen uwp` are not yet proved sound. Of the phases they add, or
+extend to CFG bodies, only `cfgLoopElim` has a correctness theorem for that use; each of the
+others needs one, stating that the phase's output verifying implies its input verifying. As
+results are reported per assertion, each is best stated per obligation: if an assertion's
+obligation is valid, and so are the obligations it rests on (none under `passiveVC` alone; a
+loop invariant's entry and maintenance checks under a cut; a callee's contract under call
 elimination), then no run falsifies the assertion.
 
 - `passiveVC`: the obligation procedures it produces hold only if the procedures
   they come from are correct (`Strata/Transform/PassiveVCGenCoreProgram.lean`, over
   the generator `Strata/DL/Imperative/PassiveVCGen.lean`);
 - `cfgLoopElim`: cutting the loops of a CFG body
-  (`Strata/Transform/CFGLoopElim.lean`; `CFGLoopElimProps.lean` proves only that
-  the result is acyclic);
+  (`Strata/Transform/CFGLoopElim.lean`): `CFGLoopElimCorrect.lean` proves that it
+  over-approximates traces (`overapproximatesTraces`, with `failingAssert`, `assertValid`
+  and `triple`) for an input with the well-formedness the CFG type checker establishes
+  (`WF.WFCFGProp`), but the replay validation below is unproved;
 - call elimination (`Strata/Transform/CallElim.lean`), on CFG bodies and on
   structured ones: its trace over-approximation and Hoare-triple transport are proved for
   structured bodies of well-typed programs (`Strata/Transform/CallElimCorrect.lean`), under the

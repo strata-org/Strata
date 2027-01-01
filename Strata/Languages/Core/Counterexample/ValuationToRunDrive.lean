@@ -233,8 +233,8 @@ private theorem convertMetaDataPropertyType_ne_cover (md : Imperative.MetaData E
     (`StoreAgreesThreaded`) and an oracle built from the remaining events, records a target
     event (`IsTargetEvent`) followed (in `traceRev`) by a prefix `pre`; `pre` is path-feasible
     whenever the threaded assumptions hold and the initial trace is feasible; and the run store
-    `σRun` at the target agrees with `threaded`, is defined at the goal's free vars, and is
-    well-formed. -/
+    `σRun` at
+    the target agrees with `threaded`, is defined at the goal's free vars, and is well-formed. -/
 private theorem drive_walk
     (factory : @Lambda.Factory CoreLParams)
     (obligation : ProofObligation Expression)
@@ -309,19 +309,18 @@ private theorem drive_walk
     cases hext
     exact absurd hmem hnotin
   case case2 =>
-    rename_i obl lnk ih
+    rename_i obl lnk _
+    subst hassert
     rw [run_stmts_passive_head (hstep := step_assert_run (hcfg := hcfg) ..)]
     by_cases hEq : (obligation, link) = (obl, lnk)
     · rw [(Prod.mk.inj hEq).1]
-      refine ⟨_, _, _, .inl rfl, ?_, fun _ => id, hagree, fun x h => hscoped.1 x (hfv h), hwf⟩
-      simp +zetaDelta only [targetEvent, convertMetaDataPropertyType_ne_cover, ↓reduceIte]
-      exact runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: st.traceRev}
-    · obtain ⟨σRun, pre, ev, hev, hsuf, hfeas, hrest⟩ :=
-        ih _ _ _ {st with traceRev := _ :: st.traceRev} F _ hext hmem (by simp [hnotin, hEq])
-          hevents horacle hagree hwf hscoped.2 rfl hbranch
-          (by simp [hassert, Block.onlyAssertLast]) hpc hdom (by omega) hcfg
-      exact ⟨σRun, pre, ev, hev, hsuf,
-        fun hA hF => hfeas hA (pathFeasible_cons.2 ⟨fun _ => nofun, hF⟩), hrest⟩
+      refine ⟨_, _, _, .inr ⟨convertMetaDataPropertyType_ne_cover _, rfl⟩, ?_, fun _ => id, hagree,
+        fun x h => hscoped.1 x (hfv h), hwf⟩
+      exact (List.suffix_cons _ _).trans
+        (runInterp.go_traceRev_suffix _ _ _ _ {st with traceRev := _ :: _ :: st.traceRev})
+    · simp only [ObligationExtraction.extractGoLinked_nil] at hext
+      cases hext
+      exact absurd (by simpa [hnotin] using hmem) hEq
   case case3 =>
     rename_i obl lnk ih
     rw [run_stmts_passive_head (hstep := step_cover_run (hcfg := hcfg) ..)]

@@ -40,6 +40,8 @@ procedure evaluationOrder(c: Counter)
   check got == 10;
   check c#value == 1
 };
+// current cortex-verify: extra L23 error: assertion could not be proved
+// current cortex-verify: extra L24 error: assertion could not be proved
 #end
 
 /-! An effectful cast target is captured once, then reused for the type check and
@@ -72,6 +74,7 @@ procedure castOnce(counter: Counter)
   check result is Base;
   check counter#value == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! The same capture-once guarantee on a HEAP-NEUTRAL procedure. `castOnceNeutral`
@@ -147,6 +150,7 @@ procedure caller(c: Child)
 {
   check tagOf(c, 7) == 7
 };
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 /-! Must-fail twin for the transparent-body cast: a wrong expectation is still reported,
@@ -169,6 +173,8 @@ procedure caller(c: Child)
   check tagOf(c, 7) == 8
 //^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: extra L12 error: assertion could not be proved
 #end
 
 /-! An `as`-cast in an out-of-body SPEC field of a HEAP-NEUTRAL procedure (here a
@@ -192,6 +198,7 @@ procedure usePre(c: Child)
 {
   check (c as Parent)#p == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a precondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! Must-fail twin: the precondition is genuinely ASSUMED (not dropped) — asserting a
@@ -211,6 +218,7 @@ procedure usePre(c: Child)
   check (c as Parent)#p == 6
 //^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a precondition that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! A field store evaluates its receiver, then its value, and samples the heap after
@@ -292,6 +300,8 @@ procedure updateOperatorEvaluatesTheReceiverOnce()
   { i := i + 1; x }#g++;
   check i == 2 && x#g == 3
 };
+// current cortex-verify: extra L44 error: assertion could not be proved
+// current cortex-verify: extra L69 error: assertion does not hold
 #end
 
 /-! A loop condition reads through its receiver's current object each time it is tested, also
@@ -346,6 +356,7 @@ procedure conditionStoreKeepsAValueThatNamesItsReceiversLocal(p: P, b: bool)
   check p#f == 1
 //^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [local variables in transparent bodies should have been eliminated by the InlineLocalVariablesPass]
 #end
 
 /-! In a loop's condition a read through a call follows the store in the call's argument, on an

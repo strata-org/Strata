@@ -1,13 +1,13 @@
 program Core;
 
-// ---- Per program: fields, field ids, tags ----
+// Seeded bug: the replacement copies current's number while current stays registered,
+// violating [uniqueAfter]; pinned unknown in both deductive and bug-finding modes — the
+// counterexample is not found within budget (CounterPipelineBattery.lean).
+// InstallReplacementFixed is the repair.
+
+// ---- Per program: fields, tags ----
 const Account.number : Field int;
 const Account.balance : Field int;
-const Account.numberId : FieldId;
-const Account.balanceId : FieldId;
-axiom [Account.numberIdDef]: Field.id(Account.number) == Account.numberId;
-axiom [Account.balanceIdDef]: Field.id(Account.balance) == Account.balanceId;
-distinct [Account.fieldIds]: [Account.numberId, Account.balanceId];
 const Tag.Account : Tag;
 
 procedure replaceAccount(inout h : Heap, inout members : Map Ref bool, current : Ref, out replacement : Ref)

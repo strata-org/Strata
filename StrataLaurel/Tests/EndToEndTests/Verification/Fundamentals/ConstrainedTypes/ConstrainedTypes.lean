@@ -424,6 +424,7 @@ procedure badCountOf<T>(x: T) : nat
   return 0 - 1
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support this construct in expression position, Cortex does not support a call of procedure 'natToIntAssigned' in a contract has no pure form: its body is not a single returned expression, holes should have been eliminated before translation, Cortex does not support this construct in expression position, Cortex does not support a call of procedure 'natToIntAssigned' in a contract has no pure form: its body is not a single returned expression, holes should have been eliminated before translation, Cortex does not support this construct in expression position, Cortex does not support a loop invariant that reads the heap, calls a procedure or tests a type, Cortex does not support a constraint of 'natLocal' that calls a procedure or tests a type, Cortex does not support a constraint of 'checkedLocal' that calls a procedure or tests a type]
 #end
 
 -- A witness's uninitialized local of its own type is rejected, not assumed to meet the constraint
@@ -432,6 +433,7 @@ procedure badCountOf<T>(x: T) : nat
 program Laurel;
 constrained selfLocal = x: int where false witness { var y: selfLocal; y }
 //                                                   ^^^^^^^^^^^^^^^^ error: local variables must have initializers in transparent bodies or contracts
+// current cortex-verify: missing L2 error: local variables must have initializers in transparent bodies or contracts
 #end
 
 -- A constrained type's base can be a generic composite instantiation: `Box<int>` is
@@ -457,6 +459,7 @@ procedure falsePostconditionIsCaught(c: CB) returns (r: int)
 {
   r := c#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end
 
 -- The constraint and the witness are type positions too. Each names a different instantiation
@@ -475,6 +478,7 @@ procedure readsConstrainedValue(c: CW) returns (r: int)
 {
   r := c
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- A virtual method that is TRANSPARENT with a constrained output, reachable only because
@@ -525,6 +529,14 @@ procedure throwsNatBad(x: nat) : nat throws (e: Exception)
   return x - 1
 //^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: missing L11 error: assertion could not be proved
+// current cortex-verify: missing L18 error: assertion could not be proved
+// current cortex-verify: missing L23 error: assertion could not be proved
+// current cortex-verify: missing L23 error: postcondition could not be proved
+// current cortex-verify: missing L27 error: assertion could not be proved
+// current cortex-verify: extra L9 error: assertion does not hold
+// current cortex-verify: extra L16 error: assertion does not hold
+// current cortex-verify: extra L23 error: assertion does not hold
 #end
 
 #eval testLaurelVerification <|
@@ -565,6 +577,23 @@ procedure neverNat() returns (r: nat) { check true };
 //                               ^^^ error: assertion does not hold
 procedure earlyBadReturn(x: int): nat { if x < 0 then { return x }; return 0 };
 //                                                      ^^^^^^^^ error: assertion does not hold
+// current cortex-verify: missing L4 error: postcondition does not hold
+// current cortex-verify: missing L11 error: postcondition does not hold
+// current cortex-verify: missing L22 error: assertion does not hold
+// current cortex-verify: missing L24 error: assertion does not hold
+// current cortex-verify: missing L31 error: assertion does not hold
+// current cortex-verify: missing L33 error: assertion does not hold
+// current cortex-verify: missing L35 error: assertion does not hold
+// current cortex-verify: extra L4 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion does not hold
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L22 error: assertion does not hold
+// current cortex-verify: extra L24 error: assertion does not hold
+// current cortex-verify: extra L29 error: assertion could not be proved
+// current cortex-verify: extra L31 error: assertion does not hold
+// current cortex-verify: extra L33 error: assertion does not hold
+// current cortex-verify: extra L35 error: assertion does not hold
 #end
 
 #eval testLaurelVerification <|

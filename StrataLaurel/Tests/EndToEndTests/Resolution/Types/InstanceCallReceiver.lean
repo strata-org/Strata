@@ -64,6 +64,26 @@ procedure callerWithHoleReceiver()
   <?>#sideEffect(-1)
 //^^^^^^^^^^^^^^^^^^ error: 'sideEffect' is called with '#' on a receiver of unknown type
 };
+// current cortex-resolve: missing L10 error: 'sideEffect' is called with '#' on a non-composite receiver; instance-method calls require a composite receiver
+// current cortex-resolve: missing L18 error: 'sideEffect' is called with '#' on a non-composite receiver
+// current cortex-resolve: missing L25 error: call to 'noOutput' expects 0 argument(s) but 1 were provided
+// current cortex-resolve: missing L33 error: 'sideEffect' is called with '#' on the composite type 'Cell'
+// current cortex-resolve: missing L40 error: 'sideEffect' is called with '#' on a receiver of unknown type
+// current cortex-resolve: extra L40 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L37 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithHoleReceiver'
+// current cortex-resolve: extra L33 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L29 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithTypeNameReceiver'
+// current cortex-resolve: extra L25 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L25 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L22 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithFailingReceiver'
+// current cortex-resolve: extra L18 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L18 not-yet-implemented: Cortex does not support a procedure call with other than one output in expression position
+// current cortex-resolve: extra L15 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithNoOutputReceiver'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L6 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithNonCompositeReceiver'
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L40 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L40 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! Alone in its block, so that the declaration's is the only error before the call. -/
@@ -81,6 +101,11 @@ procedure callerWithUntypedReceiver()
   // The declaration's error leaves `x` `Unknown`, so the call adds no second one.
   x#sideEffect(-1)
 };
+// current cortex-resolve: missing L7 error: cannot infer a type for 'x'
+// current cortex-resolve: extra L10 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the frame of procedure 'callerWithUntypedReceiver'
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L7 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! A static procedure declared under a method's key is not a method, so the call binds nothing. -/
@@ -97,4 +122,7 @@ procedure callerOfStaticAtMethodKey(c: Cell)
   c#m(1, true)
 //^^^^^^^^^^^^ error: 'Cell$m' resolves to static procedure, but expected instance procedure
 };
+// current cortex-resolve: missing L8 error: 'Cell$m' resolves to static procedure, but expected instance procedure
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support an instance call that does not resolve to an instance procedure
+// current cortex-resolve: extra L5 not-yet-implemented: Cortex does not support the frame of procedure 'callerOfStaticAtMethodKey'
 #end

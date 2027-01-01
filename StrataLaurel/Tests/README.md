@@ -30,6 +30,29 @@ and the choice between them is purely the statement of which kind of test this i
 folder mandates. Note that `skipCoreInterpreter` ALONE is not that equivalence: it still runs the
 Laurel interpreter.
 
+Cortex runs on these tests too, through four more paths, each held to the block's `// ^^^` annotations:
+
+- `cortex-interpret`: the Cortex interpreter (Laurel → Cortex, `Cortex.interpretLaurel`). It runs whenever the Core or the Laurel interpreter runs, unless the block sets `skipCortexInterpreter`.
+- `cortex-cfg`: the type check of the Core program that Cortex emits, which runs with the interpreter (`skipCortexCoreCheck` skips it).
+- `cortex-verify`: verification through Cortex, as `cortexVerifyBinary` does, wherever the Laurel verifier runs: in `testLaurelVerification`, and in `testLaurelExecution` unless `skipVerification`. A block opts out with `skipCortexVerification`.
+- `cortex-resolve`: in `testLaurelResolution`, the Laurel resolver's result is given to Cortex (`Cortex.checkLaurel`: the translation to Cortex and its type checker). A block opts out with `skipCortexResolution`.
+
+A block on a feature Cortex does not have, such as coroutines, `finally` or impure expressions, opts out explicitly; the harness does not detect features.
+
+Cortex does not do everything yet, so a block on which a Cortex path falls short records exactly how, on lines of their own just before `#end`:
+
+```
+// current cortex-verify: missing L3 error: assertion does not hold
+// current cortex-interpret: extra L5 error: assertion does not hold
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types
+```
+
+- `missing L<n> <kind>: <message>`: the annotation on line `n` of the snippet that the path does not reproduce.
+- `extra L<n> <kind>: <message>`: a diagnostic of the path on line `n` that no annotation expects.
+- `fails <text>`: the path stops with an error whose whole message, without the name of the path, is `<text>`.
+
+The numbers in a message that are ids and offsets (the digits of a name with a `$`, the offsets of a range `(473-485)`, the label of an `assert(2282)`) are written `#`. A line matches its mismatch exactly: kind, line and message. The lines have to account for the whole mismatch of the path with the annotations, each line for one mismatch, so a further missed goal or a further diagnostic fails the test, also when it has the same message as a recorded one. A path that passes despite the lines fails the test too, so the lines are removed once Cortex is fixed. Put the lines before `#end` rather than higher up, so they shift no line or offset that a golden pins. To get the lines for blocks that have none, set `STRATA_RECORD_KNOWN` to a file path: the harness then appends each block's lines to that file (with the file and the snippet's first line) and reports what it reports otherwise.
+
 Two things this rule catches. A case whose subject is whether an `assert` or a contract holds is a verification test wherever it happens to sit, and belongs under `Verification` — note that this covers the case that is expected to PASS just as much as the one expected to fail, and the passing one is the dangerous direction: move it to `testLaurelResolution` and it still reports nothing, so it still looks green while no longer checking anything. Satisfy this rule by MOVING the case, never by swapping its harness in place. And a case under `Resolution` that reports nothing under `testLaurelResolution` is not a resolution test: its diagnostic comes from a later pass. Many such cases exist today, and the better ones say so in their header, naming the check that ought to have produced the diagnostic — they are latent bugs in where a check lives, not license to reach for a different harness. Most do not yet say it, so a case here that reports nothing under `testLaurelResolution` is worth checking against this list rather than assumed deliberate.
 
 ## Naming test files

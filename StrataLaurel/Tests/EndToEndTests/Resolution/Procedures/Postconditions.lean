@@ -32,4 +32,6 @@ procedure callerOfOpaqueFunction()
   check x == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L17 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion could not be proved
 #end

@@ -267,7 +267,7 @@ theorem evalCmdE_replay {fac : Expression.Factory} {σs σt σs' : CoreStore}
   | eval_assert =>
     rename_i l e md
     have hs := hsv l e md fun y hy => hc y (by simp [Cmd.vars, Imperative.Cmd.getVars, hy])
-    exact ⟨_, _, .eval_assert, hrel, .cons ⟨rfl, rfl, hs⟩ .nil⟩
+    exact ⟨_, _, .eval_assert, hrel, .cons ⟨rfl, rfl, hs⟩ (.cons ⟨rfl, rfl, hs⟩ .nil)⟩
   | eval_check =>
     rename_i l e md
     exact ⟨_, _, .eval_check, hrel, .cons ⟨rfl, rfl, hsv l e md fun y hy => hc y (by

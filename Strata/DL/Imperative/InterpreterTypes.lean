@@ -167,6 +167,15 @@ def StopReason.describe : StopReason → String
 instance : ToString StopReason where
   toString := StopReason.describe
 
+/-- Whether the stop says that a run cannot evaluate an expression: an expression that does not
+    evaluate to a value (`expressionDidNotEvaluate`), a guard or assumption that does not reduce
+    to a Boolean literal (`expressionWasNotBoolean`), or a value of the wrong type
+    (`illTypedValue`), which also covers an oracle value that fails validation. For `EvalHalt`,
+    `haltOnNonValue` groups the first two the same way. -/
+def StopReason.isNonValue : StopReason → Bool
+  | .expressionDidNotEvaluate | .expressionWasNotBoolean | .illTypedValue => true
+  | _ => false
+
 /-- The counterexample-validation verdict: the result of deciding whether one
     given counterexample is genuine.  It is payload-free (the counterexample
     being validated is the validator's argument, so the verdict need not echo it
@@ -258,11 +267,12 @@ inductive REvent (P : PureExpr) (RF : Type) where
   | cover : REventArg P RF → REvent P RF
 
 /-- The runtime event trace a base command emits at its input snapshot: the runtime counterpart
-    of `Cmd.emittedEvents`. -/
+    of `Cmd.emittedEvents`: an assertion emits a check, then an assumption. -/
 @[expose] def Cmd.rEmittedEvents {RF : Type} :
     Cmd P → RF → RStore P → List (REvent P RF)
   | .assert label expr metadata, f, σ =>
-      [.assert { factory := f, store := σ, label, expr, metadata }]
+      [.check { factory := f, store := σ, label, expr, metadata },
+       .assume { factory := f, store := σ, label, expr, metadata }]
   | .check label expr metadata, f, σ =>
       [.check { factory := f, store := σ, label, expr, metadata }]
   | .assume label expr metadata, f, σ =>

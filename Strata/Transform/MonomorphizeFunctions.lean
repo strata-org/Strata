@@ -944,6 +944,9 @@ def monomorphizeFunctionsPipelinePhase : PipelinePhase :=
     -- one annotation (`opsCoreOrMonotyped`, declared).
     (establishes := factSet![.noPolymorphicFunctions, .groundFunctionBodies,
                              .opsCoreOrMonotyped])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: it rewrites operators
+    -- and types only. Proved outside the contract (`monomorphizeFunctions_keeps_noAsserts`,
+    -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment, .noBetaRedexes,
                          .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
@@ -951,7 +954,7 @@ def monomorphizeFunctionsPipelinePhase : PipelinePhase :=
                          .typeAnnotated, .noInits, .exitsCovered, .noCFGCycles,
                          .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     -- The copies' prefix extends `monoPrefix` away from every name the copies could meet
     -- (`avoidNames`), including the display names of binders, which the recorded prefixes do
     -- not cover, so the pass cannot skip collecting them; it only records the prefix.

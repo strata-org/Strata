@@ -18,6 +18,7 @@ procedure foo()
   <?>
 //^^^ error: could not infer type
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [cannot translate Unknown type to Core]
 #end
 
 -- A hole as an `if`'s then-branch is typed at the else-branch's `int`.
@@ -53,6 +54,7 @@ procedure atInstantiation(c: C, m: TotalMap int bool) opaque {
 procedure inGenericBody<A>(a: A, m: TotalMap int bool) opaque {
   var b: bool := select(m, <?>)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [cannot translate Unknown type to Core, cannot translate Unknown type to Core]
 #end
 
 /-! Not typed, and reported:
@@ -95,6 +97,7 @@ procedure notTyped() opaque {
   var y: int := Opt..value!(<?>)
 //                          ^^^ error: could not infer type
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a procedure call with other than one output in expression position, Cortex does not support a procedure call with other than one output in expression position, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, MultiValuedExpr type encountered during Core translation, cannot translate Unknown type to Core, MultiValuedExpr type encountered during Core translation, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core, cannot translate Unknown type to Core]
 #end
 
 -- A type parameter that no input or output mentions is reported beside a hole too, as without it:
@@ -107,4 +110,7 @@ procedure u() opaque {
   two(1, <?>)
 //^^^^^^^^^^^ error: cannot infer type argument 'U' of 'two': annotate the variable or output it is assigned to with a concrete type
 };
+// current cortex-resolve: missing L4 error: cannot infer type argument 'U' of 'two': annotate the variable or output it is assigned to with a concrete type
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end

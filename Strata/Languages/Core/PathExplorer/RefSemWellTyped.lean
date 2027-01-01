@@ -570,7 +570,10 @@ theorem structuredEntry_runTy {p : Procedure} {body : List Statement}
     values of its symbols (`ObMatches`). The statements are typed as the passive VC generator
     types them (`Statements.WellTyped` of the checked statements with their snapshot reads
     typed, the typing part of `PassiveVC.StructuredPre`) and pass the explorer's text check
-    (`stmtTextOK`). -/
+    (`stmtTextOK`). For the merge policy `never` only, it is the link of a structured procedure
+    that allows shadowing: it takes the passive VC generator's typing without `NoShadow`.
+    `structured_proc_failure_matched_anyPolicy` (`PathExplorer/RefSimMergeCover`) covers every
+    merge policy, for statements that redeclare no name in scope. -/
 theorem structured_proc_failure_matched {σ : Type}
     (cfg : ExploreCfg)
     (maxSteps runFuel : Nat) (M : ModeledFactory CoreLParams) (p : Procedure)

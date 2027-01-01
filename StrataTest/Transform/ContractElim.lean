@@ -65,13 +65,11 @@ procedure $__impl_P (inout x : int, out y : int)
   $__impl_body_P: {
     y := x;
   }
-  check [P_ensures_1]: y == old x;
-  assume [P_ensures_1]: y == old x;
+  assert [P_ensures_1]: y == old x;
 };
 procedure P (inout x : int, out y : int)
 {
-  check [P_requires_0]: int.gt(x, 0);
-  assume [P_requires_0]: int.gt(x, 0);
+  assert [P_requires_0]: int.gt(x, 0);
   call $__impl_P(inout x, out y);
   assume [P_ensures_1]: y == old x;
 };
@@ -152,13 +150,11 @@ procedure $__impl_P (inout x : int, out y : int)
     y := x;
     exit $__impl_body_P;
   }
-  check [P_ensures_1]: y == old x;
-  assume [P_ensures_1]: y == old x;
+  assert [P_ensures_1]: y == old x;
 };
 procedure P (inout x : int, out y : int)
 {
-  check [P_requires_0]: int.gt(x, 0);
-  assume [P_requires_0]: int.gt(x, 0);
+  assert [P_requires_0]: int.gt(x, 0);
   call $__impl_P(inout x, out y);
   assume [P_ensures_1]: y == old x;
 };
@@ -196,8 +192,7 @@ procedure $__impl_f (out y : bool, inout j : bool, k : bool, x : bool)
 procedure f (out y : bool, inout j : bool, k : bool, x : bool)
 {
   assume [f_requires_0]: x == k;
-  check [f_requires_1]: x == j;
-  assume [f_requires_1]: x == j;
+  assert [f_requires_1]: x == j;
   call $__impl_f(out y, inout j, k, x);
   assume [f_ensures_2]: y == x;
   assume [f_ensures_3]: y == k;
@@ -241,8 +236,7 @@ procedure $__impl_F (x : int, out y : int)
   $__impl_body_F: {
     y := x;
   }
-  check [F_ensures_1]: y == x;
-  assume [F_ensures_1]: y == x;
+  assert [F_ensures_1]: y == x;
   assume [F_ensures_2]: int.ge(y, x);
 };
 procedure F (x : int, out y : int)
@@ -288,13 +282,11 @@ rec procedure $__impl_R (n : int, out r : int)
       call R(int.sub(n, 1), out r);
     }
   }
-  check [R_ensures_1]: int.ge(r, 0);
-  assume [R_ensures_1]: int.ge(r, 0);
+  assert [R_ensures_1]: int.ge(r, 0);
 }
 procedure R (n : int, out r : int)
 {
-  check [R_requires_0]: int.ge(n, 0);
-  assume [R_requires_0]: int.ge(n, 0);
+  assert [R_requires_0]: int.ge(n, 0);
   call $__impl_R(n, out r);
   assume [R_ensures_1]: int.ge(r, 0);
 };
@@ -439,8 +431,7 @@ procedure $__impl___g (out r : int)
   $__impl___body_g: {
     call $__impl_g(out r);
   }
-  check [g_ensures_0]: int.ge(r, 0);
-  assume [g_ensures_0]: int.ge(r, 0);
+  assert [g_ensures_0]: int.ge(r, 0);
 };
 procedure g (out r : int)
 {

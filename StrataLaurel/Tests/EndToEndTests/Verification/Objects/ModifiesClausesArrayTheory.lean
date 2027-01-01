@@ -123,4 +123,9 @@ procedure modifyOnEarlyReturnPath(c: Container, d: Container) returns (b: bool)
   };
   return false
 };
+// current cortex-verify: missing L72 error: modifies clause does not hold
+// current cortex-verify: missing L80 error: modifies clause does not hold
+// current cortex-verify: missing L90 error: modifies clause does not hold
+// current cortex-verify: extra L21 error: assertion could not be proved
+// current cortex-verify: extra L38 error: assertion does not hold
 #end

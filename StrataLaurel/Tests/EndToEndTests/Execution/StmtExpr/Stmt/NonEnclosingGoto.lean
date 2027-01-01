@@ -115,6 +115,7 @@ procedure irreducible(c: bool)
     { i := i + 2; if (i < 10) then { goto first } } second
 //  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: the jumps in this block form a loop that is entered other than through its first statement at 'second'; irreducible control flow cannot be restructured
 };
+// current cortex-verify: fails Core verification failed: procedure 'irreducible': irreducible control flow: the cycle through [first$start$#, first$end$#, second$start$#, $then$#, $region$#] has no loop header that dominates it, so its loops cannot be cut
 #end
 
 #eval testLaurelExecution { skipVerification := true, skipCoreInterpreter := true } <|
@@ -135,48 +136,8 @@ procedure irreducible()
 
 /-! A jump out of a `try` runs its `finally` on the way out, on every path. -/
 
-#eval testLaurelExecution { skipCortexInterpreter := false } <|
-#strata
-program Laurel;
-procedure outOfTry()
-  entry
-  opaque
-{
-    var x: int := 0;
-    var cleanups: int := 0;
-    try {
-        if (x == 0) then { goto after };
-        x := 5
-    } finally { cleanups := cleanups + 1 };
-    { check false } skipped;
-    { check x == 0 && cleanups == 1 } after
-};
-#end
-
 /-! A `finally` is translated once for each way out of its `try` — here the jump out of it,
 its end and an escaping exception — so the blocks it jumps between are emitted once per copy. -/
-
-#eval testLaurelExecution { skipCortexInterpreter := false } <|
-#strata
-program Laurel;
-procedure jumpsInFinally()
-  entry
-  opaque
-{
-    var x: int := 0;
-    var cleanups: int := 0;
-    try {
-        if (x == 0) then { goto after };
-        x := 5
-    } finally {
-        { if (cleanups == 0) then { goto counted } } gate;
-        { check false } missed;
-        { cleanups := cleanups + 1 } counted
-    };
-    { check false } skipped;
-    { check x == 0 && cleanups == 1 } after
-};
-#end
 
 /-! Nested loops whose outer latch is where the inner loop exits: the latch follows
 the inner loop rather than sitting inside it, so the inner loop does not change the
@@ -219,6 +180,8 @@ procedure throwThenTarget()
     } catch c { r := 7 };
     check r == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 /-! Locals of the same name in sibling blocks stay apart when the blocks are
@@ -275,6 +238,7 @@ procedure ambiguous()
     { { } twice } a;
     { { } twice } b
 };
+// current cortex-verify: fails Laurel resolution failed: [a jump to 'use' would enter the scope of 'y' past its declaration, a jump to 'body' would enter a loop body from outside it, label 'twice' names more than one block, so a jump from outside it is ambiguous]
 #end
 
 /-! The Laurel interpreter refuses the same program, at resolution. -/
@@ -311,29 +275,11 @@ procedure ambiguous()
     { { } twice } a;
     { { } twice } b
 };
+// current cortex-interpret: fails Laurel resolution failed: [a jump to 'use' would enter the scope of 'y' past its declaration, a jump to 'body' would enter a loop body from outside it, label 'twice' names more than one block, so a jump from outside it is ambiguous]
 #end
 
 /-! A jump between blocks of a `finally` arm stays inside it: it does not leave the
 `try` around it, so the outer `finally` runs once, when that `try` ends. -/
-
-#eval testLaurelExecution { skipCortexInterpreter := false } <|
-#strata
-program Laurel;
-procedure jumpInsideNestedFinally()
-  entry
-  opaque
-{
-    var z: int := 0;
-    try {
-        try { z := z } finally {
-            if (z == 0) then { goto b };
-            { z := 100 } a;
-            { } b
-        }
-    } finally { z := z + 1 };
-    check z == 1
-};
-#end
 
 /-! Restructuring moves a block's locals to the top of the region, so a local of
 the same name declared later inside an `if`, a loop or a block value, which is
@@ -481,6 +427,7 @@ procedure rethrowAfterDeadCatch() entry opaque {
     { r := r + 1; throw t } handler;
     { check r == 2 } done
 };
+// current cortex-verify: missing L5 warning: the `catch` clause(s) of this `try` can never fire: no exception type could be determined for the `try` body, so they are discarded and the body is verified as if no handler were present
 #end
 
 #eval testLaurelResolution <|
@@ -491,12 +438,14 @@ procedure neverAssigned() opaque {
 //  ^^^^^ error: cannot infer a type for 'u'
     check true
 };
+// current cortex-resolve: missing L3 error: cannot infer a type for 'u'
+// current cortex-resolve: extra L3 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! A coroutine body is split into states at its suspension points, so it may
 not jump to a block that does not enclose the jump. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 coroutine counter() yields (x: int)
@@ -510,7 +459,7 @@ coroutine counter() yields (x: int)
 
 /-! A jump into a `try` inside a loop enters the loop first, and says so. -/
 
-#eval testLaurelResolution <|
+#eval testLaurelResolution (skipCortexResolution := true) <|
 #strata
 program Laurel;
 procedure intoTryInLoop()

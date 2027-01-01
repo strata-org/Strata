@@ -218,9 +218,9 @@ info: 2: assertion does not hold
 #guard_msgs in
 #eval interpret newIntoConstrained
 
-/-! The direct interpreter (`interpretProgramDirect`) writes the witnesses of a new object's
-constrained fields as `interpretProgram` does: the field `v` of type `pos` holds `1`, which the
-read into a `pos` local at offset 2 and the assertion at offset 3 accept on both. -/
+/-! The interpreter writes the witnesses of a new object's constrained fields: the field `v` of
+type `pos` holds `1`, which the read into a `pos` local at offset 2 and the assertion at offset 3
+accept. -/
 
 meta def readWitness : Wire.Program :=
   { composites := [
@@ -239,18 +239,16 @@ meta def describeRun (route : String) : Except String Cortex.InterpretOutcome �
     s!"{route}: {ds}, errors {o.errors.toList}"
 
 /--
-info: direct: [], errors []
-interpreter: [], errors []
+info: interpreter: [], errors []
 -/
 #guard_msgs in
 #eval do
   let m ← IO.ofExcept (Cortex.wireToCortex readWitness)
-  IO.println (describeRun "direct" (Cortex.interpretProgramDirect m 1000))
   IO.println (describeRun "interpreter" (Cortex.interpretProgram m 1000))
 
-/-! A callee that writes the global `g` and then throws keeps its write on both interpreters, as a
+/-! A callee that writes the global `g` and then throws keeps its write, as a
 raised call copies the globals back (`Sem.CallProc.raised`): the handler's assertion at offset 20
-that `g == 5` holds on both. -/
+that `g == 5` holds. -/
 
 meta def raisedGlobal : Wire.Program :=
   { composites := [{ name := "Exn", extending := [], fields := [] }],
@@ -274,17 +272,15 @@ meta def raisedGlobal : Wire.Program :=
               (.finish (at_ 21))] } }] }
 
 /--
-info: direct: [], errors []
-interpreter: [], errors []
+info: interpreter: [], errors []
 -/
 #guard_msgs in
 #eval do
   let m ← IO.ofExcept (Cortex.wireToCortex raisedGlobal)
-  IO.println (describeRun "direct" (Cortex.interpretProgramDirect m 1000))
   IO.println (describeRun "interpreter" (Cortex.interpretProgram m 1000))
 
-/-! The direct route checks a write of a constrained global: `main` sets the global `g` of type
-`pos` to `0`, which fails the check at offset 2 on both interpreters. -/
+/-! The interpreter checks a write of a constrained global: `main` sets the global `g` of type
+`pos` to `0`, which fails the check at offset 2. -/
 
 meta def constrainedGlobal : Wire.Program :=
   { composites := [], constrained := [pos],
@@ -292,17 +288,15 @@ meta def constrainedGlobal : Wire.Program :=
     procedures := [entry "main" 0 [.set "g" (some (.int 0)) (at_ 2)]] }
 
 /--
-info: direct: [2: assertion does not hold], errors []
-interpreter: [2: assertion does not hold], errors []
+info: interpreter: [2: assertion does not hold], errors []
 -/
 #guard_msgs in
 #eval do
   let m ← IO.ofExcept (Cortex.wireToCortex constrainedGlobal)
-  IO.println (describeRun "direct" (Cortex.interpretProgramDirect m 1000))
   IO.println (describeRun "interpreter" (Cortex.interpretProgram m 1000))
 
-/-! The direct route refuses a procedure that writes a global outside its `modifies` clause: `q`
-declares `modifies` empty and sets `g`, which both interpreters refuse. -/
+/-! The interpreter refuses a procedure that writes a global outside its `modifies` clause: `q`
+declares `modifies` empty and sets `g`. -/
 
 meta def modifiesViolation : Wire.Program :=
   { composites := [], constrained := [],
@@ -313,13 +307,11 @@ meta def modifiesViolation : Wire.Program :=
       entry "main" 0 [.call [] "q" [] (at_ 2)]] }
 
 /--
-info: direct: error: lowering: 'q' writes a global outside its modifies clause
-interpreter: error: lowering: LowerGlobals: 'q' writes a global outside its modifies clause
+info: interpreter: [], errors [(main, type error: 'q' writes a global outside its modifies clause)]
 -/
 #guard_msgs in
 #eval do
   let m ← IO.ofExcept (Cortex.wireToCortex modifiesViolation)
-  IO.println (describeRun "direct" (Cortex.interpretProgramDirect m 1000))
   IO.println (describeRun "interpreter" (Cortex.interpretProgram m 1000))
 
 end Cortex.ConstrainedFieldsTest

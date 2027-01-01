@@ -39,6 +39,7 @@ procedure countOnes(a: Sequence<bool>) returns (r: int)
   };
   r := c
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -74,4 +75,5 @@ procedure countOnes(a: Sequence<bool>) returns (r: int)
   };
   r := c
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'ones' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

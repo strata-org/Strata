@@ -29,6 +29,7 @@ procedure absentKey()
   check mapGet(m, 7) == mapGet(m, 7);
   check mapGet(m, 1) == 2
 };
+// current cortex-interpret: fails 'absentKey': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! A value type with no default, here a composite: two reads of the same absent key
@@ -51,6 +52,7 @@ procedure absentComposite()
   var b: Box := mapGet(m, 1);
   check a == b
 };
+// current cortex-interpret: fails 'absentComposite': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! Two total maps are equal when they agree at every key, so maps with different
@@ -71,6 +73,7 @@ procedure constantMaps()
   check select(a, 0) != select(b, 0);
   check !(a == b)
 };
+// current cortex-interpret: fails 'constantMaps': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! A hole as a map key: `select<K,V>(map: TotalMap K V, key: K)` declares the key slot `K`, which
@@ -88,6 +91,7 @@ procedure readsMapAtHole()
   var b: bool := select(m, <?>);
   check !b
 };
+// current cortex-interpret: fails 'readsMapAtHole': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! The twin: `mapConst(false)` reads `false` at every key, so asserting the read holds must fail.
@@ -106,6 +110,7 @@ procedure readsMapAtHoleTwin()
   check b
 //^^^^^^^ error: assertion
 };
+// current cortex-interpret: fails 'readsMapAtHoleTwin': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! The other hole spelling, typed the same: `<??>` is havoced rather than turned into a procedure,
@@ -122,6 +127,7 @@ procedure readsMapAtNondetHole()
   var b: bool := select(m, <??>);
   check !b
 };
+// current cortex-interpret: fails 'readsMapAtNondetHole': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! A total map keyed by a datatype: `mapConst(0)` evaluates to a map literal, and a
@@ -139,6 +145,7 @@ procedure datatypeKey()
   var m: TotalMap Color int := mapConst(0);
   check select(m, Red()) == 0
 };
+// current cortex-interpret: fails 'datatypeKey': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! The twin: the read is `0`, so asserting it is `1` must fail under every runner. -/
@@ -155,4 +162,5 @@ procedure datatypeKeyTwin()
   check select(m, Red()) == 1
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion
 };
+// current cortex-interpret: fails 'datatypeKeyTwin': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end

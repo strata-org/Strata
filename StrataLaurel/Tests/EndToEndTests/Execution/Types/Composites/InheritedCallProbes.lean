@@ -59,6 +59,7 @@ procedure go(d: D2)
 //              ^^^^^ error: call to 'm' is ambiguous: 'D2' inherits it from the unrelated types L2, R2
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'D2' inherits it from the unrelated types L2, R2; declare 'm' on 'D2' to say which one is meant]
 #end
 
 /-! P3: diamond RESOLVED by an override on D itself — most-specific is D.
@@ -201,6 +202,8 @@ procedure runAll() entry
   var s: GSub<int> := new GSub<int>;
   go(s)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## P7: the same inherited generic call must still be SOUND — a false assertion on its
@@ -228,6 +231,8 @@ procedure runAll() entry
   var s: GSub2<int> := new GSub2<int>;
   go(s)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## P8: type-arg-REORDERING remap. `RSub<A,B> extends RBase<B,A>`, and the inherited
@@ -254,6 +259,8 @@ procedure go()
   var g: int := s#getFirst();
   check g == 9
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## P9: inherited generic-parent method through a NON-GENERIC hop. `Mid` (concrete) sits
@@ -279,6 +286,9 @@ procedure go()
   var x: int := s#get();
   check x == 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types]
+// current cortex-interpret: fails 'go': callee GBase#$get not found (diagnostics: [the interpreter fails here: callee GBase#$get not found])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: Cortex `instanceOf` must be lowered before Core
 #end
 
 /-! ## P10: a CONCRETE composite extending a generic INSTANTIATION (`IntBox extends GBase4<int>`),
@@ -301,4 +311,7 @@ procedure go()
   var x: int := b#get();
   check x == 0
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types]
+// current cortex-interpret: fails 'go': callee GBase#$get not found (diagnostics: [the interpreter fails here: callee GBase#$get not found])
+// current cortex-cfg: fails translation to Core with CFG bodies failed: Cortex `instanceOf` must be lowered before Core
 #end

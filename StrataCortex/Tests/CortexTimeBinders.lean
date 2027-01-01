@@ -608,6 +608,30 @@ labeled l is taken on every path
 #eval bindCheck (diamond [snapshot "l" 3] []
   [check "a" (.eq (atOf "l" (.var "k")) (.int 1)) 5])
 
+-- A variable declared on one branch only, either one, is not declared at the join, so a
+-- snapshot taken there does not hold it; declared on both branches, it is.
+/--
+info: refused: procedure main, block b3, assert a: j is read at l but is declared after the
+snapshot labeled l
+-/
+#guard_msgs (whitespace := lax) in
+#eval bindCheck (diamond [.init "j" .int (some (.int 1)) (at_ 3)] []
+  [snapshot "l" 5, check "a" (.eq (atOf "l" (.var "j")) (.int 1)) 5])
+
+/--
+info: refused: procedure main, block b3, assert a: j is read at l but is declared after the
+snapshot labeled l
+-/
+#guard_msgs (whitespace := lax) in
+#eval bindCheck (diamond [] [.init "j" .int (some (.int 2)) (at_ 4)]
+  [snapshot "l" 5, check "a" (.eq (atOf "l" (.var "j")) (.int 1)) 5])
+
+/-- info: accepted -/
+#guard_msgs in
+#eval bindCheck (diamond [.init "j" .int (some (.int 1)) (at_ 3)]
+  [.init "j" .int (some (.int 2)) (at_ 4)]
+  [snapshot "l" 5, check "a" (.eq (atOf "l" (.var "j")) (.int 1)) 5])
+
 -- A variable declared after the snapshot.
 /--
 info: refused: procedure main, block b0, assert a: j is read at l but is declared after the

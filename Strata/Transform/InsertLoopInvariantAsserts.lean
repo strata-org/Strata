@@ -436,13 +436,17 @@ def insertLoopInvariantAssertsPipelinePhase : PipelinePhase where
   -- relocated unchanged, so no redex appears.
   requires := factSet![.typeAnnotated]
   establishes := factSet![.noLoopInvariants, .noLoopMeasures]
+  -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase: the invariants and
+  -- measures it materializes are `check`s and `assume`s. Proved outside the contract
+  -- (`insertLoopInvariantAsserts_keeps_noAsserts`,
+  -- `Strata/Transform/PhaseTransportNoAsserts.lean`).
   preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .staticSingleAssignment,
                       .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards, .noProcedureContracts,
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .noCFGCycles,
                          .opsResolved, .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers]
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 end -- public section
 

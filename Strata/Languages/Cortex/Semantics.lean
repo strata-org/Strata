@@ -415,25 +415,6 @@ erase to one, such as two arrays of classes: the locations of elements are at th
 @[expose] def elemTys (Γ : UnorderedProgram) : List LMonoTy :=
   ((arrayTys Γ).filterMap fun a => (arrayElem? a).map (eraseMono Γ)).eraseDups
 
-/-- The code of the name `s`: each of its characters after a `\`, then `.`. No code is a proper
-prefix of another. -/
-@[expose] def escName (s : String) : List Char := s.toList.flatMap (fun c => ['\\', c]) ++ ['.']
-
-mutual
-/-- A code of the type `t` from which `t` is read back (`tyCode_inj`): a letter for the
-constructor, then the code of a type variable's name (`escName`), the size of a bit vector in
-unary, or the code of a type constructor's name followed by the codes of its arguments and `)`. -/
-@[expose] def tyCode : LMonoTy → List Char
-  | .ftvar a => 'v' :: escName a
-  | .bitvec n => 'b' :: List.replicate n '|' ++ ['.']
-  | .tcons n args => 'c' :: escName n ++ tyCodes args ++ [')']
-
-/-- The codes of the types `ts`, one after the other. -/
-@[expose] def tyCodes : List LMonoTy → List Char
-  | [] => []
-  | t :: ts => tyCode t ++ tyCodes ts
-end
-
 /-- The name of the tag of arrays of the element type `t`: `Array$Tag$` followed by the code of
 `t` (`tyCode`). Distinct element types give distinct names (`arrayTagName_inj`), and no name of
 an array tag is that of a class tag `C$Tag`, which ends with `g` where an array tag's ends with `.`
@@ -2612,11 +2593,10 @@ its initializer. -/
 /-- A command with the constraint checks `LowerCTE.lowerCmd` puts around it, for the constrained
 variables `vars` of the running procedure. A type test of a constrained type is the test of its
 constraint, and a cast is an assignment followed by the cast's check (`castCheckOf`). A field read
-is followed by the checks of the cast to the field's declared type that `FieldCasts` puts after it:
-the assumption of the constraint that a read of that type assumes (`readCheckOf`) on the value read.
-A type test of a composite or of an array type is always the test of the reference's type
-(`TypeTest`), even if a constrained type has the composite's name or is the array type's
-(`conTyName?`). A field write is preceded by the assertion of the constraint of the field's declared
+is followed by the checks of the cast to the field's declared type: the assumption of the
+constraint that a read of that type assumes (`readCheckOf`) on the value read. A type test of a
+composite or of an array type is always the test of the reference's type (`TypeTest`), even if a
+constrained type has the composite's name or is the array type's (`conTyName?`). A field write is preceded by the assertion of the constraint of the field's declared
 type on the value written, and an allocation by the assertions of the constraints of the fields its
 initializers list on the initializers (`newChecks`), as `HeapExplicit` checks them; the write and
 the allocation have no step for values outside those constraints. An element read is followed by the

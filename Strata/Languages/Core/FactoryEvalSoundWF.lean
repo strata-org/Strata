@@ -41,10 +41,13 @@ evaluators return a constant or one of their arguments. Its evaluators do not re
 annotations of free variables (`Lambda.FactoryG.EvalAnnotates`), since they read their arguments
 only through constants and literals. Its evaluators read only literals, or a
 literal first operand of a short-circuit connective, so they are parametric in every name
-(`Lambda.FactoryG.EvalParametric`).
+(`Lambda.FactoryG.EvalParametric`). The first two conditions also hold when the factory has, in
+addition, the constructor functions of a well-formed type factory, which have no body and no
+concrete evaluator.
 
 Key definitions: `Core.UserFuncWF`. Key theorems: `Core.programFactory_evalSoundWF`,
-`Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_opsClosed`,
+`Core.programFactory_shortCircuitAnnotates`, `Core.programFactory_evalSoundWF_constrs`,
+`Core.programFactory_shortCircuitAnnotates_of_none`, `Core.programFactory_opsClosed`,
 `Core.factory_evalSoundWF`, `Core.factory_shortCircuitAnnotates`, `Core.factory_opsClosed`,
 `Core.Factory_evalKeepsCtorsIn`, `Core.programFactory_evalAnnotates`, `Core.factory_evalAnnotates`,
 `Core.ConnNames`, `Core.connNames_coreFactory`,
@@ -998,6 +1001,66 @@ theorem programFactory_shortCircuitAnnotates (F : Lambda.Factory CoreLParams)
     Lambda.FactoryG.ShortCircuitAnnotates F :=
   fun lf hlf hsc ceval hce => (hfns lf hlf).elim (fun h => (shape_of_mem h).2.1 hsc ceval hce)
     fun h => nomatch h.1.symm.trans hce
+
+open FactoryInterpModel in
+/-- A well-formed factory each of whose functions is a function of `Core.Factory`, a user
+    function meeting `UserFuncWF`, or the function of a constructor of a datatype of a
+    well-formed type factory `tf` (`Lambda.constrFunc`) meets the conditions of
+    `Lambda.eval_denote_soundAt`: it is well formed with `tf`, constructors have no body and no
+    concrete evaluator, and the other functions meet them as in `programFactory_evalSoundWF`. -/
+theorem programFactory_evalSoundWF_constrs (F : Lambda.Factory CoreLParams)
+    (tf : @Lambda.TypeFactory CoreLParams.IDMeta) (hWF : Lambda.FactoryWF F)
+    (htf : Lambda.TypeFactoryWF tf)
+    (hfns : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ UserFuncWF F fn ∨
+      ∃ (d : Lambda.LDatatype CoreLParams.IDMeta) (_ : d ∈ tf.allDatatypes)
+        (c : Lambda.LConstr CoreLParams.IDMeta) (_ : c ∈ d.constrs), fn = Lambda.constrFunc c d) :
+    Lambda.FactoryG.EvalSoundWF F := by
+  have hu : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ (fn.concreteEval = none ∧
+      ∀ body, fn.body = some body →
+        Lambda.LExpr.HasTypeA [] body fn.output ∧ Lambda.fvars_annotated_by fn.inputs body ∧
+        ∀ callee args S, fn.computeTypeSubst callee args = some S →
+          Lambda.OpsConsistent F (body.applyTypeSubst S)) := fun fn hfn => by
+    rcases hfns fn hfn with h | h | ⟨d, -, c, -, rfl⟩
+    · exact .inl h
+    · exact .inr ⟨h.1, h.2.2⟩
+    · exact .inr ⟨rfl, fun _ hb => nomatch hb⟩
+  have hc := fun f (hf : f ∈ F) => hu _ (getElem_mem_toArray hf)
+  refine ⟨⟨tf, hWF, fun fn hfn hct => ?_, htf⟩,
+    fun tyMap => ⟨fun f hf body hb => ?_, fun f hf _ hce _ _ _ S h hargs => ?_,
+      fun f hf body callee args S hb hS => ?_, fun f hf _ _ _ _ _ hce h => ?_,
+      bodyInlineAnnotated_of_wf hWF tyMap, fun f hf _ _ _ _ _ hce h => ?_⟩⟩
+  · rcases hfns fn hfn with h | h | h
+    · exact (Bool.false_ne_true ((all_not_constr fn h).symm.trans hct)).elim
+    · exact (Bool.false_ne_true (h.2.1.symm.trans hct)).elim
+    · exact h
+  · exact (hc f hf).elim (fun h => nomatch (all_bodies_none _ h).symm.trans hb)
+      fun h => ⟨(h.2 body hb).1, (h.2 body hb).2.1⟩
+  · exact (hc f hf).elim (fun h' => evalWt_of_mem h' hce S h hargs)
+      fun h' => nomatch h'.1.symm.trans hce
+  · exact (hc f hf).elim (fun h => nomatch (all_bodies_none _ h).symm.trans hb)
+      fun h => (h.2 body hb).2.2 callee args S hS
+  · refine fun hargs => (hc f hf).elim (fun h' => ?_) fun h' => nomatch h'.1.symm.trans hce
+    refine evalPres_of_mem h' hce h.symm (fun e => e.CtorsIn F → Lambda.OpsConsistent F e)
+      (fun _ _ hg => Lambda.OpsConsistent.const (Lambda.LExpr.ctorsIn_const.1 hg))
+      (fun _ _ _ ha hb hg => ?_) (fun _ _ _ _ hc ht he hg => ?_) (fun a ha _ => hargs a ha)
+      (keepsCtorsIn_of_mem h' F _ hce _ _ _ _ h.symm fun a ha => (hargs a ha).ctorsIn)
+    · obtain ⟨hga, hgb⟩ := Lambda.LExpr.ctorsIn_eq.1 hg
+      exact ⟨ha hga, hb hgb⟩
+    · obtain ⟨hgc, hgt, hge⟩ := Lambda.LExpr.ctorsIn_ite.1 hg
+      exact ⟨hc hgc, ht hgt, he hge⟩
+  · exact (hc f hf).elim (fun h' => evalPres_of_mem h' hce h.symm _ (fun _ _ => trivial)
+      (fun _ _ _ ha hb => ⟨ha, hb⟩) (fun _ _ _ _ hc ht he => ⟨hc, ht, he⟩))
+      fun h' => nomatch h'.1.symm.trans hce
+
+/-- The short-circuit evaluators of a factory each of whose functions is a function of
+    `Core.Factory`, a user function meeting `UserFuncWF`, or a function with no concrete
+    evaluator commute with re-annotating the free variables of their unevaluated arguments: they
+    are those of `Core.Factory`. -/
+theorem programFactory_shortCircuitAnnotates_of_none (F : Lambda.Factory CoreLParams)
+    (hfns : ∀ fn ∈ F.toArray, fn ∈ Core.Factory.toArray ∨ fn.concreteEval = none) :
+    Lambda.FactoryG.ShortCircuitAnnotates F :=
+  fun lf hlf hsc ceval hce => (hfns lf hlf).elim (fun h => (shape_of_mem h).2.1 hsc ceval hce)
+    fun h => nomatch h.symm.trans hce
 
 /-- `Core.Factory` meets the conditions of `Lambda.eval_denote_soundAt`: it is well formed with
     the empty type factory, no function has a body, and its concrete evaluators return well-typed

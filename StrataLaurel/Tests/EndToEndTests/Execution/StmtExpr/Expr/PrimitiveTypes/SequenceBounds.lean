@@ -26,4 +26,5 @@ procedure outOfRange()
   var x: int := seqSelect(s, 0)
 //              ^^^^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-interpret: fails 'outOfRange': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end

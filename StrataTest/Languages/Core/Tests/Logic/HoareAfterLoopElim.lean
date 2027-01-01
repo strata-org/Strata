@@ -45,13 +45,14 @@ type-checked program, which the phase `Core.loopElimPipelinePhase` turns into th
 
 The steps that inspect the type-checked procedure, or the output of running the phase on it, use
 `native_decide`: `count_body_eq`, `count_inner_eq`, `count_run`, `count_out_find`,
-`count_post_expr`, the procedure lookup, factory, `noCalls` and `contractChecksTyped` premises of
+`count_post_expr`, `count_find`, the factory, `noCalls` and `contractChecksTyped` premises of
 `countOut_meets_contract` and `count_meets_contract`, and `count_wellTyped` and
 `count_phase_runs`.  The procedure's statements, expressions and contract come
 from `translateStmt`, `translateExpr` and `translateSpec`, which are `partial`, so the kernel
 cannot reduce them and `decide +kernel` gets stuck on these steps.  The other side conditions
-(the `definedVars` premises of `block_rule` and `postWF_of_definedVars_nil`) are checked by
-`decide +kernel` or `simp`.
+(the `definedVars` premises of `block_rule` and `postWF_of_definedVars_nil`, and the premise
+that the body of `Count`, rewritten by `count_body_eq` and `count_inner_eq`, has no `assert`) are
+checked by `decide +kernel` or `simp`.
 
 The section *A loop left by an `exit`* checks that loop elimination still transports triples
 back when an iteration leaves its loop by an `exit`. The last section applies
@@ -129,6 +130,10 @@ private def countInnerParts : Core.Expression.Expr × Imperative.MetaData Core.E
   match countInner with
   | [Imperative.Stmt.cmd (Imperative.CmdExt.cmd (Imperative.Cmd.set _ (.det e) md))] => (e, md)
   | _ => default
+
+/-- The type-checked program's procedure named `Count` is `countProc`. -/
+private theorem count_find : π "Count" = some countProc := by
+  native_decide
 
 /-- The loop body really is a single assignment. -/
 private theorem count_inner_eq :
@@ -333,9 +338,15 @@ theorem count_meets_contract :
     Core.CoreGenState.wf_emp Core.Specification.StateFactoryWF.core rfl
     (Lambda.KnownTypesExtends.refl _)
     ⟨fun proc hf => by
-      obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans (by native_decide))
+      obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans count_find)
       exact ⟨_, false, count_body_eq⟩,
-     show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide⟩
+     show Core.Program.allStatements Core.Statements.noCalls countPgmAST = true by native_decide,
+     fun proc ss opq hf hb => by
+      obtain rfl : proc = countProc := Option.some.inj (hf.symm.trans count_find)
+      rw [count_body_eq] at hb
+      obtain ⟨rfl, -⟩ := Imperative.Body.structured.inj hb
+      rw [count_inner_eq]
+      decide +kernel⟩
     count_wellTyped hrun
     (by rw [Core.LoopElim.loopElimPipelinePhase_factory Core.CoreGenState.wf_emp hrun]
         exact countOut_meets_contract)
@@ -487,7 +498,7 @@ theorem exitLoop_output_not_triple (Post : Env Core.Expression → Prop) (ss' : 
     (ht : Imperative.Block.loopElim src = some ss') :
     ¬ Core.Logic.Hoare.Triple π testParams Pinned ss' Post := fun h =>
   exitLoop_not_triple Post
-    (Core.LoopElim.triple π testParams ht (by decide +kernel) (fun _ h => h) h)
+    (Core.LoopElim.triple π testParams ht (by decide +kernel) (by decide +kernel) (fun _ h => h) h)
 
 /-! ## The loop-elimination phase keeps `Count` well typed
 

@@ -26,6 +26,7 @@ import Strata.DL.Imperative.Logic.TraceInterpProps
 import Strata.Languages.Core.ProgramProps
 import Strata.DL.Lambda.DenoteEval.LExprDenoteEvalProps
 public import Strata.Languages.Core.PathExplorer.TreeRun
+import all Strata.Languages.Core.PathExplorer.TreeRun.Scope
 public import Strata.Languages.Core.PathExplorer.OblDecls
 import all Strata.Languages.Core.PathExplorer.RefSimCmd
 import Strata.Languages.Core.PathExplorerProps
@@ -54,22 +55,25 @@ successful run of `toSymExecObligationProgram` on its input: the output has that
 declarations, and the transform state's factory is unchanged (`symExecPhase_runs`).
 
 Key definitions: the environment the declarations evaluate to (`symExecDeclEnv`), the phase's
-run of a procedure (`symExecProcRun`), the axioms declared before it (`axiomsBefore`), and the
-obligation procedure body the phase writes from the run (`symExecOblBody`: `oblProcBody` of the
-run with its single checks marked, with the blocks of the checks no path reached,
-`symExecRestBlocks`), and the entry that body runs from (`SymExecEntry`, from a source entry
-meeting `SymExecEntryAt`). Key results: `symExecProcRun_eq` and `symExecProcRun_some`, the
-phase's run as a run of `exploreProcWith`; `symExecPhase_procRun`, for each procedure whose
-body is not abstract, the phase's run of it is complete and, when it has obligations, the output
-has the obligation procedure with that body; `procNamesFree_of_symExecFree_structured`, the
-phase's choice to skip the program's names (`symExecFree`) is sound for each procedure with a
-structured body (`ProcNamesFree`); and in a well-typed program the axioms before a procedure are
-closed (`axiomsBefore_closed`).
+run of a procedure under a merge policy (`symExecProcRunWith`; `symExecProcRun` is its per-path
+case), the axioms declared before it (`axiomsBefore`), and the obligation procedure body the
+phase writes from the run (`symExecOblBody`: `oblProcBody` of the run with its single checks
+marked, with the blocks of the checks no path reached, `symExecRestBlocks`), and the entry that
+body runs from (`SymExecEntry`, from a source entry meeting `SymExecEntryAt`). Key results:
+`symExecProcRunWith_eq`, `symExecProcRunWith_some` and their per-path cases `symExecProcRun_eq`,
+`symExecProcRun_some`, the phase's run as a run of `exploreProcWith`; `symExecPhase_procRunWith`,
+for each procedure whose body is not abstract, the phase's run of it under the phase's merge
+policy is complete and, when it has obligations, the output has the obligation procedure with
+that body; `procNamesFree_of_symExecFree_structured`, the phase's choice to skip the program's
+names (`symExecFree`) is sound for each procedure with a structured body (`ProcNamesFree`); and
+in a well-typed program the axioms before a procedure are closed (`axiomsBefore_closed`).
+`symExecPhase_procRun` is the deprecated per-path form of `symExecPhase_procRunWith`.
 
-The private facts the phase theorems use: from the passive VC
-generator's typing of the checked statements, the tree of the phase's run of a procedure is
-shaped without merged continuations, scoped, typed (`RunTyped`), with an empty root start, and
-its obligation procedure's declarations suit it (`OblDeclsOK`).
+The private facts the phase theorems use: the passive VC generator's typing of the checked
+statements gives the conditions on a procedure's statements that the tree facts of `TreeRun` take
+(`tree_facts_pre`); from those facts, the tree of the phase's run of a procedure with its single
+checks marked is shaped, scoped, typed (`RunTyped`), with an empty root start, and its obligation
+procedure's declarations suit it (`OblDeclsOK`, `symExecProc_tree_of`).
 
 `procNamesFree_of_symExecFree_cfg` states the same for a procedure with a CFG body.
 -/
@@ -458,21 +462,29 @@ def symExecDeclEnv (options : VerifyOptions) (p : Program)
   | .ok (_, _, _, _, E) => some E
   | .error _ => none
 
-/-- The run of the path explorer the symexec phase makes for the procedure `q` of `p`, in
-    per-path mode, before it marks single checks (`symExecExploreProc`): in the declarations'
+/-- The run of the path explorer the symexec phase makes for the procedure `q` of `p` under the
+    merge policy `pol`, before it marks single checks (`symExecExploreProc`): in the declarations'
     environment (`symExecDeclEnv`), avoiding the factory's function names, with the tag of `q`'s
     position (`symExecProcIndex`). -/
-def symExecProcRun (options : VerifyOptions) (p : Program) (moreFns : Lambda.Factory CoreLParams)
-    (free : Bool) (q : Procedure) : Option Result :=
+def symExecProcRunWith (options : VerifyOptions) (p : Program)
+    (moreFns : Lambda.Factory CoreLParams) (free : Bool) (pol : MergePolicy) (q : Procedure) :
+    Option Result :=
   (symExecDeclEnv options p moreFns).map fun E =>
     symExecExploreProc options E.exprEnv.config.fuel E.exprEnv.config.factory
-      (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) (some .never)
+      (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) (some pol)
       (symExecProcIndex p q) q free
 
+/-- The run of the path explorer the symexec phase makes for the procedure `q` of `p`, in
+    per-path mode (`symExecProcRunWith` under the policy that never merges). -/
+def symExecProcRun (options : VerifyOptions) (p : Program) (moreFns : Lambda.Factory CoreLParams)
+    (free : Bool) (q : Procedure) : Option Result :=
+  symExecProcRunWith options p moreFns free .never q
+
 /-- **The obligation procedure body the symexec phase writes for `q`** from the run `r` of `q`
-    (`symExecProcRun`): `oblProcBody` of `r` with the obligations of checks that are the only
-    ones in `p` with their label and metadata marked (`markOnlyObls`), under the axioms declared
-    before `q`, with the blocks of the checks no path reached (`symExecRestBlocks`). -/
+    (`symExecProcRunWith`, or `symExecProcRun` in per-path mode): `oblProcBody` of `r` with the
+    obligations of checks that are the only ones in `p` with their label and metadata marked
+    (`markOnlyObls`), under the axioms declared before `q`, with the blocks of the checks no path
+    reached (`symExecRestBlocks`). -/
 def symExecOblBody (p : Program) (q : Procedure) (r : Result) : List Statement :=
   oblProcBody q.header.name.name (markOnlyObls (checkCounts p) r) (axiomsBefore p q)
     (symExecRestBlocks (axiomsBefore p q) (markOnlyObls (checkCounts p) r))
@@ -507,6 +519,33 @@ private theorem exploreProcWith_collect_result_free {σ : Type} (cfg : ExploreCf
   unfold exploreProcWith
   split <;> simp only [exploreWith_collect_result]
 
+/-- **`symExecProcRunWith` as a run of `exploreProcWith`** under the merge policy `pol`,
+    recording no ended path. -/
+theorem symExecProcRunWith_eq (options : VerifyOptions) (p : Program)
+    (moreFns : Lambda.Factory CoreLParams) (free : Bool) (pol : MergePolicy) (q : Procedure) :
+    symExecProcRunWith options p moreFns free pol q =
+      (symExecDeclEnv options p moreFns).map fun E =>
+        (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
+          symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
+          (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{symExecProcIndex p q}_"
+          (pol := pol) (procNamesFree := free)).result := by
+  unfold symExecProcRunWith symExecExploreProc
+  refine congrArg (fun f => Option.map f _) (funext fun E => ?_)
+  exact exploreProcWith_collect_result_free _ _ _ _ _ _ _ _ _ _ _
+
+/-- **The result of `symExecProcRunWith`** in the declarations' environment `E`: the result of
+    the run of `exploreProcWith` that `symExecProcRunWith_eq` gives. -/
+theorem symExecProcRunWith_some {options : VerifyOptions} {p : Program}
+    {moreFns : Lambda.Factory CoreLParams} {free : Bool} {pol : MergePolicy} {q : Procedure}
+    {E : Env} {r0 : Result} (hE : symExecDeclEnv options p moreFns = some E)
+    (hr0 : symExecProcRunWith options p moreFns free pol q = some r0) :
+    (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
+      symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
+      (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{symExecProcIndex p q}_"
+      (pol := pol) (procNamesFree := free)).result = r0 := by
+  rw [symExecProcRunWith_eq, hE] at hr0
+  exact Option.some.inj hr0
+
 /-- **`symExecProcRun` as a run of `exploreProcWith`** in per-path mode, recording no ended
     path. -/
 theorem symExecProcRun_eq (options : VerifyOptions) (p : Program)
@@ -515,10 +554,8 @@ theorem symExecProcRun_eq (options : VerifyOptions) (p : Program)
       (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
         symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
         (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{symExecProcIndex p q}_"
-        (pol := .never) (procNamesFree := free)).result := by
-  unfold symExecProcRun symExecExploreProc
-  refine congrArg (fun f => Option.map f _) (funext fun E => ?_)
-  exact exploreProcWith_collect_result_free _ _ _ _ _ _ _ _ _ _ _
+        (pol := .never) (procNamesFree := free)).result :=
+  symExecProcRunWith_eq options p moreFns free .never q
 
 /-- **The result of `symExecProcRun`** in the declarations' environment `E`: the result of the
     run of `exploreProcWith` that `symExecProcRun_eq` gives. -/
@@ -601,9 +638,9 @@ private theorem structuredPre_of_run {options : VerifyOptions}
     (mono_of_requires (symExec_requires hprog) hmem) hb
 
 open Imperative.Specification.Transform in
-/-- An over-approximation of the statement list checking `q`'s structured body when it meets
-    `StructuredPre` over-approximates it under any source predicate `P` that holds only of that
-    list, when the list meets `StructuredPre`. -/
+/-- When the statement list checking `q`'s body meets `StructuredPre`, an over-approximation of
+    it under the predicate `ss = verifyStmts q body ∧ StructuredPre ss` is one under any source
+    predicate `P` that holds only of that list. -/
 private theorem overapprox_of_structuredPre {p : Program} {q : Procedure} {E : Env}
     {body : List Statement} {π : String → Option Procedure}
     {params : Core.Logic.InitEnvWFParams} {ss' : List Statement}
@@ -627,21 +664,23 @@ private theorem markOnlyObls_obligations_eq_nil
     (markOnlyObls counts r).obligations = [] ↔ r.obligations = [] := by
   simp [markOnlyObls, Result.obligations, List.flatMap_eq_nil_iff]
 
-/-- **The symexec phase's run of a procedure.** For a run of the symexec phase in per-path mode
-    (`hpol`) on a program whose procedures have distinct names, and a procedure `q` of it whose
-    body is not abstract: no required fact of the phase fails (`failedRequires`), the
+/-- **The symexec phase's run of a procedure**, under the phase's merge policy. For a run of the
+    symexec phase on a program whose procedures have distinct names, and a procedure `q` of it
+    whose body is not abstract: no required fact of the phase fails (`failedRequires`), the
     declarations evaluate to an environment `E` (`symExecDeclEnv`), and the phase's run of `q`
-    (`symExecProcRun`) has a complete result `r0` whose obligation procedure, with the body
+    under its merge policy, `policy` or else the one of `options.symExecMode`
+    (`symExecProcRunWith`), has a complete result `r0` whose obligation procedure, with the body
     `symExecOblBody p q r0`, is in the output when `r0` has obligations. -/
-theorem symExecPhase_procRun {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
+theorem symExecPhase_procRunWith {options : VerifyOptions}
+    {moreFns : Lambda.Factory CoreLParams}
     {policy : Option MergePolicy} {s s' : Transform.CoreTransformState} {p p' : Program}
     (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
-    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
     (hnd : (TypeSpec.programNamesOfKind p .proc).Nodup) {q : Procedure}
     {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
     (hna : q.body.isAbstract = false) :
     failedRequires p = [] ∧ ∃ E, symExecDeclEnv options p moreFns = some E ∧ ∃ r0,
-      symExecProcRun options p moreFns (symExecFree s p) q = some r0 ∧
+      symExecProcRunWith options p moreFns (symExecFree s p)
+        (policy.getD (MergePolicy.ofMode options.symExecMode)) q = some r0 ∧
       r0.completeness = .complete ∧
       (r0.obligations ≠ [] →
         Decl.obligationProc q.header.name (symExecOblBody p q r0) ∈ p'.decls) := by
@@ -659,23 +698,44 @@ theorem symExecPhase_procRun {options : VerifyOptions} {moreFns : Lambda.Factory
       (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
         symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
         (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-        (pol := .never) (procNamesFree := symExecFree s p)).result := by
+        (pol := policy.getD (MergePolicy.ofMode options.symExecMode))
+        (procNamesFree := symExecFree s p)).result := by
     unfold symExecExploreProc
-    rw [hpol]
     exact exploreProcWith_collect_result_free _ _ _ _ _ _ _ _ _ _ _
   unfold symExecRunProc at hobl
   rw [hr0] at hcomp hobl
   generalize hr0def : (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
     symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
     (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-    (pol := .never) (procNamesFree := symExecFree s p)).result = r0 at hcomp hobl
+    (pol := policy.getD (MergePolicy.ofMode options.symExecMode))
+    (procNamesFree := symExecFree s p)).result = r0 at hcomp hobl
   refine ⟨E, hEenv, r0, ?_, hcomp, fun hob => ?_⟩
-  · rw [symExecProcRun_eq, hEenv, ← hidx]
+  · rw [symExecProcRunWith_eq, hEenv, ← hidx]
     exact congrArg some hr0def
   · have hmem := hobl _ rfl (fun h => hob ((markOnlyObls_obligations_eq_nil _ _).1 h))
     unfold symExecOblBody
     rw [hdecls']
     exact hmem
+
+/-- The symexec phase's run of a procedure in per-path mode; use `symExecPhase_procRunWith`. -/
+@[deprecated symExecPhase_procRunWith +typeChanged (since := "2026-12-29")]
+theorem symExecPhase_procRun {options : VerifyOptions} {moreFns : Lambda.Factory CoreLParams}
+    {policy : Option MergePolicy} {s s' : Transform.CoreTransformState} {p p' : Program}
+    (hrun : (symExecPipelinePhase options moreFns policy).Runs s p s' p')
+    (hpol : policy.getD (MergePolicy.ofMode options.symExecMode) = .never)
+    (hnd : (TypeSpec.programNamesOfKind p .proc).Nodup) {q : Procedure}
+    {md : MetaData Expression} (hmem : Decl.proc q md ∈ p.decls)
+    (hna : q.body.isAbstract = false) :
+    failedRequires p = [] ∧ ∃ E, symExecDeclEnv options p moreFns = some E ∧ ∃ r0,
+      symExecProcRun options p moreFns (symExecFree s p) q = some r0 ∧
+      r0.completeness = .complete ∧
+      (r0.obligations ≠ [] →
+        Decl.obligationProc q.header.name (symExecOblBody p q r0) ∈ p'.decls) := by
+  obtain ⟨h1, E, hE, r0, hr0, hc, ho⟩ := symExecPhase_procRunWith hrun hnd hmem hna
+  rw [hpol] at hr0
+  refine ⟨h1, E, hE, r0, ?_, hc, ho⟩
+  rw [symExecProcRun_eq, hE]
+  exact congrArg some (symExecProcRunWith_some hE hr0)
 
 /-- The axioms declared before `q` hold at an entry that satisfies the declarations before
     it (`AxiomsBeforeProcedureDecl`), in every store when they have no free variables. -/
@@ -1034,84 +1094,47 @@ private theorem tree_facts_pre {q : Procedure} {body : List Statement}
   exact block_GT _ (Statements.AllDeclTys.append _ _ (checks_ground _ (procPres_not_init q))
     (Statements.AllDeclTys.append _ _ hground (checks_ground _ (procPosts_not_init q)))) hag hops
 
-/-- **The tree of the symexec phase's run of a procedure, with its single checks marked.** For a
-    procedure `q` with a structured body, whose formals have ground types and whose run's
-    statements annotate every free variable and are `stmtGT` for the factory `F` it is explored
-    under (`tree_facts_pre`), explored in per-path mode under `F` meeting `ExplorerFactoryOK`, with
-    closed axioms: the run `r'` of the explorer whose obligations' metadata `mark` extends is a
-    shaped tree without merged continuations, scoped for its definitions' names (`TreeD`), typed
-    (`RunTyped`), with an empty root start, and its obligation procedure's body declares some `vars`
-    meeting `OblDeclsOK` for every factory. -/
-private theorem symExecProc_tree {options : VerifyOptions} {E : Env} {q : Procedure}
-    {body : List Statement} {opq : Bool} (hb : q.body = .structured body opq)
-    (hfg : ∀ xt ∈ procFormals q, xt.2.IsGround)
-    (hann : Block.allSubstmts stmtAnn (q.contractWrapped body) = true)
-    (hF : ExplorerFactoryOK E.exprEnv.config.factory)
-    (hGT : Block.allSubstmts (stmtGT E.exprEnv.config.factory) (q.contractWrapped body) = true)
-    {free : Bool} (hfreeq : ProcNamesFree free q) (idx : Nat)
-    (mark : String → MetaData Expression → MetaData Expression)
+/-- **The tree of a run with its obligations' metadata extended, from the run's tree facts.** For
+    a run `r0` whose tree is `TreeShaped`, starts at the empty point and is typed (`RunTyped`),
+    with closed axioms: the run `r'`, `r0` with its obligations' metadata extended by `mark`, is a
+    shaped tree, scoped for its definitions' names (`TreeD`), typed, with an empty root start,
+    and its obligation procedure's body declares some `vars` meeting `OblDeclsOK` for every
+    factory. -/
+private theorem symExecProc_tree_of (pn : String)
+    (mark : String → MetaData Expression → MetaData Expression) {r0 : Result}
+    (hts : TreeShaped r0.nodes) (hroot : ∀ n, r0.nodes[0]? = some n → n.startSnap = ([], []))
+    {pre : String} (hty : RunTyped pre r0.nodes r0.unreached)
     {axioms : List PCEntry} (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) {r' : Result}
-    (hr' : r'.nodes = (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
-        symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-        (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-        (pol := .never) (procNamesFree := free)).result.nodes.map (fun n =>
-          { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } }))
-    (hu' : r'.unreached = (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
-        symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-        (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-        (pol := .never) (procNamesFree := free)).result.unreached.map
-          fun o => { o with md := mark o.label o.md }) :
-    TreeShaped r'.nodes ∧ NoCont r'.nodes ∧
+    (hr' : r'.nodes = r0.nodes.map (fun n =>
+      { n with obls := n.obls.map fun o => { o with md := mark o.label o.md } }))
+    (hu' : r'.unreached = r0.unreached.map fun o => { o with md := mark o.label o.md }) :
+    TreeShaped r'.nodes ∧
       (∀ Y, IsTreePoint r'.nodes Y → PtScoped (TreeD r'.nodes) Y) ∧
       (∀ (i : Nat) (n : Node), r'.nodes[i]? = some n → ∀ o ∈ n.obls.toList, ∀ x ty,
         (x, ty) ∈ o.cond.freeVars → TreeD r'.nodes x → x ∈ o.defs.filterMap Def.symName?) ∧
       ∃ vars : List (CoreIdent × LMonoTy),
-        blockVarDecls q.header.name.name
+        blockVarDecls pn
           (((axioms.map (fun (l, e, md) => Statement.assume l e md)) ++ r'.treeStmts) ::
             symExecRestBlocks axioms r').flatten = vars.map PassiveVC.obVarDecl ∧
         (∀ M : Expression.Factory, OblDeclsOK (TreeD r'.nodes) M r' vars) ∧
         (∀ n, r'.nodes[0]? = some n → n.startSnap = ([], [])) ∧
         ∃ pre, RunTyped pre r'.nodes r'.unreached := by
-  have hty := exploreProcWith_structured_typed
-    (symExecCfg options E.exprEnv.config.fuel)
-    symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-    (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_" free hb hF hfreeq
-    hfg (blockOKA_of (by
-      rw [contractWrapped_eq]; exact (procStart_structured_below _ _ q _ _ hb hF.wf free hfreeq).1)
-      hann hGT)
   have hty' := runTyped_map_obls
     (fun o => { o with md := mark o.label o.md }) (fun _ => ⟨rfl, rfl, rfl⟩) hty
   rw [← hr', ← hu'] at hty'
-  have hroot := exploreProcWith_structured_rootEmpty
-    (symExecCfg options E.exprEnv.config.fuel)
-    symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-    (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_" free hb
-  have hscope := treeScoped_ptScoped (hr' ▸ treeScoped_map_obls
-    (fun o => { o with md := mark o.label o.md })
-    (fun _ => ⟨rfl, rfl, rfl⟩)
-    (exploreProcWith_structured_scoped _ _ _ _ q .unit none _ _ free hb hF hfreeq
-      hfg (blockOKA_of (by
-        rw [contractWrapped_eq]
-        exact (procStart_structured_below _ _ q _ _ hb hF.wf free hfreeq).1) hann hGT)))
-  obtain ⟨hshape, hnocont⟩ := hr' ▸ treeShaped_map_obls
-    (fun o => { o with md := mark o.label o.md }) (fun _ => rfl)
-    (exploreProcWith_structured_treeShaped _ _ _ _ q .unit none _ _ free hb).1
-    (exploreProcWith_structured_treeShaped _ _ _ _ q .unit none _ _ free hb).2
+  have hscope := treeScoped_ptScoped hty'.treeScoped
+  have hshape : TreeShaped r'.nodes := hr' ▸ hts.map_obls _ (fun _ => rfl)
   have hroot' : ∀ n, r'.nodes[0]? = some n → n.startSnap = ([], []) := by
     intro n hn
     rw [hr', Array.getElem?_map] at hn
-    cases hm : (exploreProcWith (symExecCfg options E.exprEnv.config.fuel)
-        symExecMaxSteps symExecRunFuel E.exprEnv.config.factory q .unit none
-        (E.exprEnv.config.factory.toArray.toList.map (·.name.name)) s!"{idx}_"
-        (pol := .never) (procNamesFree := free)).result.nodes[0]? with
+    cases hm : r0.nodes[0]? with
     | none => rw [hm] at hn; cases hn
     | some m =>
       rw [hm] at hn
       cases hn
       exact hroot m hm
-  obtain ⟨vars, hdecls, -, hdeclsOK⟩ :=
-    tree_blockVarDecls q.header.name.name hshape hnocont hroot' hty' axioms hcl
-  exact ⟨hshape, hnocont, hscope.1, hscope.2, vars, hdecls, hdeclsOK, hroot', _, hty'⟩
+  obtain ⟨vars, hdecls, -, hdeclsOK⟩ := tree_blockVarDecls pn hshape hroot' hty' axioms hcl
+  exact ⟨hshape, hscope.1, hscope.2, vars, hdecls, hdeclsOK, hroot', _, hty'⟩
 
 end -- public section
 

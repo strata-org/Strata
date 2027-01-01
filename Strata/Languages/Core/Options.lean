@@ -238,12 +238,10 @@ def ModelSearchMode.ofString? : String → Option ModelSearchMode
     * `gating` — the VC verdict (`applyVCVerdict`) and the reconstruction outcome
       (`reconstructionGate`) decide the outcome: only a reconstructed counterexample
       keeps `sat`; Core's own phases' model validation applies only to the check the gate
-      does not decide (`VCResult.applyGatingPhases`). A failure the replay reaches but whose
-      gate cannot rule out the facts its query contains (the axioms and `distinct` facts
-      declared before its check) gets one bounded solver call (`VCResult.factRecheck`); the
-      end-to-end theorems cover the replay, and that those facts hold for the replayed values
-      is checked by the solver, not proved, and
-      relies on the facts being encoded exactly. -/
+      does not decide (`VCResult.applyGatingPhases`). A counterexample is confirmed only by
+      Strata's replay, never by a solver's `sat` alone: a failure whose replay cannot rule out
+      the facts its query contains (the axioms and `distinct` facts declared before its check)
+      stays `unknown`. -/
 inductive CELMode where
   | off
   | advisory
@@ -374,8 +372,8 @@ structure VerifyOptions where
   solverTimeout : Nat
   /-- A wall-clock limit, in milliseconds, on each solver run of the back end that writes the
       query to a file, whatever the solver's name and flags (`Imperative.SMT.runSolver`). With 0,
-      a cvc5 run that asks both checks still gets a backstop (`SMT.fileRunWallClockMs`). The fact
-      recheck sets it (`factRecheckOptions`); no command-line option does. It holds for a file
+      a cvc5 run that asks both checks still gets a backstop (`SMT.fileRunWallClockMs`). The second
+      query with recursive definitions sets it (`recDefsOptions`); no command-line option does. It holds for a file
       with two checks too: the satisfiability answer comes first, so a run stopped after it has
       no validity answer, reads as no answers (`Imperative.SMT.readValidityAnswer`), and is
       reported as a timeout by the stop line `runSolver` adds; a stopped run never reads as a
@@ -438,7 +436,12 @@ structure VerifyOptions where
       stop the run (`VCResult.stopsRun`). -/
   stopOnFirstError : Bool
   /-- Fail the run when the verification back end returns no result for a check on a reachable
-      path, instead of reporting that check as not checked (which the CLI exits on with code 3). -/
+      path, instead of reporting that check as not checked (which the CLI exits on with code 3).
+      A check here is an assertion or cover the program writes, or a front end's copy of one; a
+      check a Core phase generates (a loop invariant's maintenance, a call site's precondition) or
+      copies (the Core pipeline's inlining) is not compared with the results yet, and a check
+      written twice with the same label and metadata, both copies reached, is answered by one
+      result for either copy. -/
   strictCoverage : Bool := false
   /-- How aggressively to prune irrelevant axioms from proof
       obligations. See `IrrelevantAxiomsMode` for details. -/
@@ -457,8 +460,9 @@ structure VerifyOptions where
   /-- Maximum number of continuing symbolic-evaluation paths allowed
       between statements. When the combined path count from all input
       paths exceeds this cap after a statement, the evaluator merges
-      paths down to the cap using splitId matching on `splitConds`
-      and `Env.merge`.
+      paths towards the cap using splitId matching on `splitConds`
+      and `Env.merge`. The cap is best-effort: a path with no partner
+      from the same split stays unmerged, so the count can stay above it.
       `none` (default) means no cap — paths diverge freely.
       `some 1` is eager merging; `some N` allows bounded exploration.
 

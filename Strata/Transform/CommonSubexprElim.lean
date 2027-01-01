@@ -782,6 +782,8 @@ def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.Pipeli
     -- structured procedure bodies only, leaving functions as they are, and the variables it
     -- introduces take the annotated types of the subexpressions they name, which keep their
     -- operators; it builds no trigger.
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase prepends `init`s and rewrites
+    -- expressions.
     (preserves := factSet![.noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
@@ -789,7 +791,7 @@ def Core.commonSubexprElimPhase (minTreeSize : Option Nat := none) : Core.Pipeli
                          .noPolymorphicProcedures, .noPolymorphicLemmas,
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered, .onlySmtStrings,
                          .closedFunctionBodies, .groundFunctionBodies, .typesWellKindedAtDeclared,
-                         .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .opsCoreOrMonotyped, .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
   { phase with spelling := match minTreeSize with
       | none => "commonSubexprElim"
       | some n => s!"commonSubexprElim:minTreeSize={n}" }

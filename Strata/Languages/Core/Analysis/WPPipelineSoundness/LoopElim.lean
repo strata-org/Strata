@@ -788,13 +788,13 @@ theorem loopElimPhase_procedureWise {s s' : Transform.CoreTransformState} {p p' 
   all_goals exact hr
 
 /-- **The loop-elimination phase carries specifications back to the entry with each name**,
-    from call-free programs with structured bodies. -/
+    from call-free programs with structured bodies and no `assert` (`Program.noAsserts`). -/
 theorem loopElim_routesSpecs (moreFns : Lambda.Factory CoreLParams) :
-    PhaseRoutesSpecsFrom (Inv moreFns .totalized) (fun _ _ => idRoute) (fun _ _ _ _ => True)
-      loopElimPipelinePhase :=
-  procedureWiseLift_holds id _ _ fun _ _ _ _ ⟨_, _, _, _, _, hcfg, hnc, _⟩ h =>
+    PhaseRoutesSpecsFrom (fun s p => Inv moreFns .totalized s p ∧ p.noAsserts)
+      (fun _ _ => idRoute) (fun _ _ _ _ => True) loopElimPipelinePhase :=
+  procedureWiseLift_holds id _ _ fun _ _ _ _ ⟨⟨_, _, _, _, _, hcfg, hnc, _⟩, hna⟩ h =>
     ⟨loopElimPhase_factory h, ProcedureWise.shift_id_of_std hnc (loopElimPhase_noCalls h hnc)
-      (loopElimPhase_procedureWise h hnc hcfg)⟩
+      hna (loopElimPhase_procedureWise h hnc hcfg)⟩
 
 /-! ## The invariant after loop elimination -/
 

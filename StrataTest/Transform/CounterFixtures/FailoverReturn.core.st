@@ -1,5 +1,9 @@
 program Core;
 
+// Seeded bug: electPrimary promotes a replacement without demoting the old leader, violating
+// [oneLeaderAfter]; pinned unknown deductively and a definite failure in bug-finding mode
+// (CounterPipelineBattery.lean). FailoverReturnFixed is the repair.
+
 const Tag.Server : Tag;
 
 

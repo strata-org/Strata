@@ -110,7 +110,7 @@ private def σ0 : RStore Expression := fun n => if n == id "x" then some (int 7)
 private def env0 : IEnv Expression := { store := .ofStore σ0, factory := Core.Factory }
 
 /-- The `EvalM` options of every run. -/
-private def opts : EvalOpts := EvalOpts.legacy 100
+private def opts : EvalOpts := EvalOpts.ofFuel 100
 
 /-- `x` in the terminal store of a structured run, `none` for every other outcome. -/
 private def xOfCfg :

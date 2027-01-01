@@ -1572,6 +1572,27 @@ theorem instantiateTypes_noCalls {q qi : Procedure} {tys : List Expression.Ty}
   rename_i ss₀ _ hb₀
   simpa [noCalls_mapStmtsTys] using hq _ _ hb₀
 
+/-- An instance of a procedure whose structured body has no `assert` has a structured body
+    without `assert`. -/
+theorem instantiateTypes_noAsserts {q qi : Procedure} {tys : List Expression.Ty}
+    (hq : ∀ ss opq, q.body = .structured ss opq → Imperative.Block.noAsserts ss = Bool.true)
+    (hi : q.instantiateTypes tys = some qi) {ss : Statements} {opq : Bool}
+    (hb : qi.body = .structured ss opq) : Imperative.Block.noAsserts ss = Bool.true := by
+  unfold Procedure.instantiateTypes at hi
+  split at hi
+  · split at hi <;> cases hi
+    exact hq _ _ hb
+  split at hi
+  · cases hi
+  split at hi
+  · cases hi
+  obtain ⟨ms, -, rfl⟩ := Option.map_eq_some_iff.1 hi
+  revert hb
+  simp only [Procedure.mapTys]
+  split <;> intro hb <;> cases hb
+  rename_i ss₀ _ hb₀
+  simpa [noAsserts_mapStmtsTys] using hq _ _ hb₀
+
 end Core
 
 end -- public section

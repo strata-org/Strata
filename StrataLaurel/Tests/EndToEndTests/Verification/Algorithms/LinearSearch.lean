@@ -35,6 +35,7 @@ procedure linearSearch(a: Sequence<int>, key: int) returns (r: int)
   };
   if found then { r := i } else { r := -1 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -66,4 +67,5 @@ procedure linearSearch(a: Sequence<int>, key: int) returns (r: int)
   };
   if found then { r := i } else { r := -1 }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract, Cortex does not support a call of 'seqSelect', which has preconditions, under a quantifier in a contract]
 #end

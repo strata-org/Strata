@@ -3,8 +3,9 @@ program Core;
 const Tag.Job : Tag;
 function Router.goesLeft(job : Ref) : bool;
 
-// A must-refuse input: the whole-heap `havoc h` below is rejected at admission
-// (`CounterPipelineBattery`); the contracts and asserts never reach a solver.
+// The whole-heap `havoc h` below assigns an arbitrary heap, which the assumption then
+// constrains to the same inventory: [sameInventory] is pinned to pass on both layouts
+// (`CounterPipelineBattery`).
 procedure refresh(inout h : Heap, server : Ref)
 spec {
   requires [soleServer]: forall p : Ref :: Heap.allocated(h,p) <==> p == server;
@@ -14,9 +15,8 @@ spec {
   assume [onlyTheServer]: forall p : Ref :: Heap.allocated(h,p) <==> p == server;
 };
 
-// Never verified: admission refuses the program at `refresh` above. The procedure
-// stays as it was when the fixture could run end to end, so that re-admitting
-// whole-heap havoc someday revives the original scenario unchanged.
+// Both router branches stay reachable under a refreshed heap: the branch asserts are
+// deliberately false and pinned never certified, on both layouts.
 procedure dispatch(inout h : Heap, server : Ref, out job : Ref, out owner : int)
 spec {
   requires [initialServer]: forall p : Ref :: Heap.allocated(h,p) <==> p == server;

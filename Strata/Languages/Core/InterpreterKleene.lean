@@ -47,7 +47,7 @@ example (π : String → Option Procedure) (fuel : Nat) (c : IKleeneConfig Expre
     ReplayM Expression (IKleeneConfig Expression Command) :=
   runCoreInterpKleene (m := ReplayM Expression) π fuel c
 
-/-- The Core Kleene driver elaborates under the faithful-legacy eval instance. -/
+/-- The Core Kleene driver elaborates under the `EvalM` instance. -/
 example (π : String → Option Procedure) (fuel : Nat) (c : IKleeneConfig Expression Command) :
     EvalM (IKleeneConfig Expression Command) :=
   runCoreInterpKleene (m := EvalM) π fuel c

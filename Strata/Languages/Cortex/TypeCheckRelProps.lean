@@ -894,7 +894,8 @@ theorem BaseRel.evalStateE {Γ : UnorderedProgram} {S : Type _} {store : S → S
     · exact ⟨[], .eval_set_nondet ‹_› ‹_› ‹_›, .nil⟩
   all_goals obtain ⟨rfl, rfl, he⟩ := h
   all_goals cases hE
-  · exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
+  · exact ⟨_, .eval_assert, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩
+      (.cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil)⟩
   · exact ⟨_, .eval_check, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
   · exact ⟨_, .eval_assume, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩
   · exact ⟨_, .eval_cover, .cons ⟨rfl, rfl, rfl, he.eval _ _⟩ .nil⟩

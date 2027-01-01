@@ -274,11 +274,27 @@ private theorem fold_deepIn (branch : Nat → List Statement) {c : Command} :
   | [], _, h => h
   | _ :: js, _, h => fold_deepIn branch js _ (.elseB h)
 
-/-- In a shaped tree without merged continuations, the statements of the node `i`, written
-    from a point `W` that its start extends, run to their end whenever commands `pre` written in
-    them do, which are chunks of the tree's points from `W`, with checks between, given fuel past
-    the tree. -/
-private theorem node_finishes {r : Result} (hs : TreeShaped r.nodes) (hnc : NoCont r.nodes) :
+/-- A fork's statements run to their end whenever its branches do: the run takes the first
+    alternative. -/
+private theorem forkAlts_finishes {F : Expression.Factory} {pre : List Command}
+    {b : List Statement} {k : Option (List Statement)}
+    (h : ∀ σ evs σ', BigStep.BRun F (pre.map Stmt.cmd) σ evs (.normal σ') →
+      ∃ σ'', BigStep.BRun F b σ evs (.normal σ'')) :
+    ∀ σ evs σ', BigStep.BRun F (pre.map Stmt.cmd) σ evs (.normal σ') →
+      ∃ σ'', BigStep.BRun F (forkAlts b k) σ evs (.normal σ'') := by
+  intro σ evs σ' hr
+  obtain ⟨σ'', h'⟩ := h σ evs σ' hr
+  cases k with
+  | none => exact ⟨σ'', h'⟩
+  | some cs =>
+    have h1 : BigStep.BRunS F (Stmt.ite .nondet b cs #[]) σ evs (.normal (projectStore σ σ'')) :=
+      .ite_nondet_true h'
+    exact ⟨_, by simpa [forkAlts] using BigStep.BRun.cons_normal h1 BigStep.BRun.nil⟩
+
+/-- In a shaped tree, the statements of the node `i`, written from a point `W` that its start
+    extends, run to their end whenever commands `pre` written in them do, which are chunks of the
+    tree's points from `W`, with checks between, given fuel past the tree. -/
+private theorem node_finishes {r : Result} (hs : TreeShaped r.nodes) :
     ∀ (fuel i : Nat) (W : Snap), r.nodes.size ≤ i + fuel →
       (∀ n, r.nodes[i]? = some n → SnapExt W n.startSnap) →
       ∃ pre X, (∀ c ∈ pre, CmdDeepIn c (nodeStmts r (childrenArr r) fuel i W.1.length W.2.length)) ∧
@@ -313,23 +329,14 @@ private theorem node_finishes {r : Result} (hs : TreeShaped r.nodes) (hnc : NoCo
       rw [nodeStmts.eq_def, hn]
       dsimp only
       rw [foldl_oblStep_eq_oblCmds (fun _ _ _ _ => rfl)]
-      have hcont : n.cont = none := hnc i n hn
-      rw [hcont]
-      show ∃ pre X, (∀ c ∈ pre, CmdDeepIn c (_ ++ _ ++ [])) ∧
-        (∀ (F : Expression.Factory) σ evs σ',
-          BigStep.BRun F (pre.map Stmt.cmd) σ evs (.normal σ') →
-          ∃ σ'', BigStep.BRun F (_ ++ _ ++ []) σ evs (.normal σ'')) ∧
-        EntryChunks (IsTreePoint r.nodes) W pre X
-      simp only [List.append_nil]
       generalize hcs : ((childrenArr r)[i]?.getD []).reverse = cs
       cases cs with
       | nil =>
-        refine ⟨oblCmds W n.obls.toList, _, fun c hc => ?_, fun F => ?_, hall⟩
-        · have : CmdDeepIn c ((oblCmds W n.obls.toList).map Stmt.cmd) := CmdDeepIn.cmds_iff.2 hc
-          simpa using this
-        · have h := finishes_cmds (F := F) (ss := []) (pre := [])
-            (fun σ evs σ' h => by cases h; exact ⟨_, BigStep.BRun.nil⟩) (oblCmds W n.obls.toList)
-          simpa using h
+        refine ⟨oblCmds W n.obls.toList, _, fun c hc => ?_, fun F σ evs σ' hr => ?_, hall⟩
+        · exact CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.cmds_iff.2 hc))
+        · exact finishes_cmds (pre := [])
+            (forkAlts_finishes (fun σ evs σ' h => by cases h; exact ⟨_, BigStep.BRun.nil⟩))
+            (oblCmds W n.obls.toList) σ evs σ' (by simpa using hr)
       | cons j js =>
         have hmem : j ∈ (childrenArr r)[i]?.getD [] :=
           List.mem_reverse.1 (by rw [hcs]; exact List.mem_cons_self ..)
@@ -358,41 +365,39 @@ private theorem node_finishes {r : Result} (hs : TreeShaped r.nodes) (hnc : NoCo
             EntryChunks.append hall (EntryChunks.entries hlast ⟨j, c, hj, Or.inl rfl⟩ hchJ)⟩
           · rcases List.mem_append.1 hc' with h | h
             · exact CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.cmds_iff.2 h))
-            · refine CmdDeepIn.append_iff.2 (Or.inr (fold_deepIn _ js _ ?_))
+            · refine CmdDeepIn.append_iff.2 (Or.inr (forkAlts_deepIn (fold_deepIn _ js _ ?_)))
               simp only [hj, newEntries_eq]
               rcases List.mem_append.1 h with h | h
               · exact CmdDeepIn.append_iff.2 (Or.inl (CmdDeepIn.cmds_iff.2 h))
               · exact CmdDeepIn.append_iff.2 (Or.inr (hdJ c' h))
-          · refine finishes_cmds (fold_finishes _ js _ ?_) _ σ evs σ' hr
+          · refine finishes_cmds (forkAlts_finishes (fold_finishes _ js _ ?_)) _ σ evs σ' hr
             simp only [hj, newEntries_eq]
             exact finishes_cmds (hfJ F) _
 
-/-- **The tree program finishes**: in a shaped tree without merged continuations, with an empty
-    root start, `Result.treeStmts` runs to its end whenever commands `pre` written in it do,
-    which are chunks of the tree's points from the empty point. -/
-private theorem treeStmts_finishes {r : Result} (hs : TreeShaped r.nodes) (hnc : NoCont r.nodes)
+/-- **The tree program finishes**: in a shaped tree, with an empty root start, `Result.treeStmts`
+    runs to its end whenever commands `pre` written in it do, which are chunks of the tree's points
+    from the empty point. -/
+private theorem treeStmts_finishes {r : Result} (hs : TreeShaped r.nodes)
     (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], [])) :
     ∃ pre X, (∀ c ∈ pre, CmdDeepIn c r.treeStmts) ∧
       (∀ (F : Expression.Factory) σ evs σ',
         BigStep.BRun F (pre.map Stmt.cmd) σ evs (.normal σ') →
           ∃ σ'', BigStep.BRun F r.treeStmts σ evs (.normal σ'')) ∧
       EntryChunks (IsTreePoint r.nodes) ([], []) pre X := by
-  obtain ⟨pre, X, hd, hf, hch⟩ := node_finishes hs hnc r.nodes.size 0 ([], []) (by omega)
+  obtain ⟨pre, X, hd, hf, hch⟩ := node_finishes hs r.nodes.size 0 ([], []) (by omega)
     (fun n hn => by rw [hroot n hn]; exact SnapExt.refl _)
   exact ⟨pre, X, by rw [treeStmts_eq]; exact hd, by rw [treeStmts_eq]; exact hf, hch⟩
 
 /-! ## The obligation body runs to its end -/
 
-/-- **The obligation procedure's body runs to its end** (in the shape of the passive VC
-    generator's `target_terminates`). For a run whose tree is shaped without merged
-    continuations, with an empty root start, scoped for the names its definitions define
-    (`TreeD`), typed (`RunTyped`), and with typed definitions (`NodesT`), and axioms without free
-    variables: under every factory with a well-formed evaluator of variables, the obligation
-    procedure's body (`oblProcBody`), with one block per check no path reached, has a run from
-    the empty store to its end. -/
+/-- **The obligation procedure's body runs to its end** (in the shape of the passive VC generator's
+    `target_terminates`). For a run whose tree is shaped, with an empty root start, scoped for the
+    names its definitions define (`TreeD`), typed (`RunTyped`), and with typed definitions
+    (`NodesT`), and axioms without free variables: under every factory with a well-formed evaluator
+    of variables, the obligation procedure's body (`oblProcBody`), with one block per check no path
+    reached, has a run from the empty store to its end. -/
 theorem oblProcBody_terminates {pre : String} {r : Result} {pn : String}
-    (hts : TreeShaped r.nodes) (hnc : NoCont r.nodes)
-    (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
+    (hts : TreeShaped r.nodes) (hroot : ∀ n, r.nodes[0]? = some n → n.startSnap = ([], []))
     (hscoped : ∀ Y, IsTreePoint r.nodes Y → PtScoped (TreeD r.nodes) Y)
     (hty : RunTyped pre r.nodes r.unreached) (hnt : NodesT r.nodes) (axioms : List PCEntry)
     (hcl : ∀ a ∈ axioms, LExpr.freeVars a.2.1 = []) {F : Expression.Factory}
@@ -401,9 +406,9 @@ theorem oblProcBody_terminates {pre : String} {r : Result} {pn : String}
         (fun _ => none) evs (.normal σf) := by
   let axA : List Statement := axioms.map (fun (l, e, md) => Statement.assume l e md)
   let rest := symExecRestBlocks axioms r
-  obtain ⟨vars, hdecls, htv, hok⟩ := tree_blockVarDecls pn hts hnc hroot hty axioms hcl
+  obtain ⟨vars, hdecls, htv, hok⟩ := tree_blockVarDecls pn hts hroot hty axioms hcl
   have hok := hok F
-  obtain ⟨preT, X, hdT, hfT, hchT⟩ := treeStmts_finishes hts hnc hroot
+  obtain ⟨preT, X, hdT, hfT, hchT⟩ := treeStmts_finishes hts hroot
   obtain ⟨Good, hK, hGe, hGd⟩ := htv.good
   let ss := ((axA ++ r.treeStmts) :: rest).flatten
   -- The declarations run, then the axioms' `assume`s.

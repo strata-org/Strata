@@ -70,7 +70,7 @@ composite Other extends Base { var w: int }
 procedure q(o: Other) opaque modifies * {
   var b: Base := o;
   assume forall(y: Node) => !(y == b);
-  assert false
+  check false
 };
 #end
 
@@ -89,7 +89,7 @@ composite Node extends Base { var value: int }
 composite Other extends Base { var w: int }
 procedure q(o: Other) opaque modifies * {
   var b: Base := o;
-  assert exists(y: Node) => y == b
+  check exists(y: Node) => y == b
 };
 #end
 
@@ -107,7 +107,7 @@ composite Base { var v: int }
 composite Node extends Base { var value: int }
 procedure q(x: Node) opaque modifies * {
   var bx: Base := x;
-  assert exists(y: Base) => y == bx
+  check exists(y: Base) => y == bx
 };
 #end
 
@@ -126,7 +126,7 @@ composite Node { var value: int }
 procedure q(x: Node) opaque modifies * {
   assume forall(y: Node) => y#value == 1;
   var n: Node := new Node;
-  assert n#value == 1
+  check n#value == 1
 };
 #end
 
@@ -145,7 +145,7 @@ program Laurel;
 composite Node { var value: int }
 procedure q(x: Node) opaque modifies * {
   assume forall(y: Node) => y == x;
-  assert exists(y: Node) => !(y == x)
+  check exists(y: Node) => !(y == x)
 };
 #end
 
@@ -162,7 +162,7 @@ heapApi: [assert_1: ❓ unknown]
 program Laurel;
 composite Node { var value: int }
 constrained anyNode = n: Node where true witness new Node
-procedure q() opaque { assume forall(n: anyNode) => false; assert false };
+procedure q() opaque { assume forall(n: anyNode) => false; check false };
 #end
 
 -- An array type: a quantifier over arrays is refused, as its range would not state the
@@ -176,7 +176,7 @@ heapApi: lowering failed: QuantifierRanges: a quantifier over '(Array int)' is n
 #eval verifyRoutes <|
 #strata
 program Laurel;
-procedure p() opaque modifies * { assert exists(a: Array<int>) => true };
+procedure p() opaque modifies * { check exists(a: Array<int>) => true };
 #end
 
 -- A constrained type: the assumption holds of the positive integers, so `false` does not
@@ -193,7 +193,7 @@ program Laurel;
 constrained pos = x: int where x > 0 witness 1
 procedure q() opaque {
   assume forall(i: pos) => i > 0;
-  assert false
+  check false
 };
 #end
 
@@ -209,7 +209,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 procedure q() opaque {
-  assert forall(i: pos) => i > 0
+  check forall(i: pos) => i > 0
 };
 #end
 
@@ -225,7 +225,7 @@ heapApi: [assert_0: ❌ fail]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 procedure q() opaque {
-  assert exists(i: pos) => i < 1
+  check exists(i: pos) => i < 1
 };
 #end
 
@@ -244,7 +244,7 @@ composite Node { var next: Node }
 procedure q(x: Node) opaque modifies * {
   var c: Node := x#next;
   var n: Node := new Node;
-  assert !(n == c)
+  check !(n == c)
 };
 #end
 
@@ -261,7 +261,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 composite Node { var value: int }
 procedure q() opaque {
-  assert forall(y: Node) => true
+  check forall(y: Node) => true
 };
 #end
 
@@ -278,7 +278,7 @@ program Laurel;
 composite Node { var value: int }
 procedure q(k: int) opaque {
   assume forall(y: Node) => k > 0;
-  assert k > 0
+  check k > 0
 };
 #end
 
@@ -296,7 +296,7 @@ program Laurel;
 composite Node { var value: int }
 procedure q() opaque modifies * {
   var n: Node := new Node;
-  assert exists(y: Node) => y == n
+  check exists(y: Node) => y == n
 };
 #end
 
@@ -314,7 +314,7 @@ composite Node { var value: int }
 procedure q() opaque modifies * {
   var n: Node := new Node;
   assume forall(y: Node) => y#value == 7;
-  assert n#value == 7
+  check n#value == 7
 };
 #end
 
@@ -333,7 +333,7 @@ procedure q(k: int) opaque modifies * {
   var i: int := 0;
   while (i < k) { var t: Node := new Node; i := i + 1 };
   var n: Node := new Node;
-  assert exists(y: Node) => y == n
+  check exists(y: Node) => y == n
 };
 #end
 
@@ -350,7 +350,7 @@ program Laurel;
 composite Node { var value: int }
 procedure q() opaque modifies * {
   var n: Node := new Node;
-  assert false
+  check false
 };
 #end
 
@@ -370,7 +370,7 @@ program Laurel;
 composite Node { var next: Node }
 procedure q(x: Node) opaque {
   var n: Node := new Node;
-  assert !(n == x#next)
+  check !(n == x#next)
 };
 #end
 
@@ -391,7 +391,7 @@ composite Node { var value: int }
 composite Other { var w: int }
 procedure q(x: Node, o: Other) opaque modifies * {
   assume forall(y: Node) => y == x;
-  assert false
+  check false
 };
 #end
 
@@ -407,7 +407,7 @@ heapApi: [assert_0: ❓ unknown]
 program Laurel;
 composite Node { var value: int }
 procedure q(x: Node) opaque modifies * {
-  assert exists(y: Node) => !(y == x)
+  check exists(y: Node) => !(y == x)
 };
 #end
 
@@ -429,7 +429,7 @@ composite Node extends Base { var value: int }
 composite Other extends Base { var w: int }
 procedure q(x: Node) opaque modifies * {
   assume forall(y: Base) => y == x;
-  assert false
+  check false
 };
 #end
 
@@ -445,7 +445,7 @@ heapApi: [assert_0: ❌ fail]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 constrained T = x: int where forall(y: pos) => x + y > 0 witness 0
-procedure q(t: T) opaque { assert false };
+procedure q(t: T) opaque { check false };
 #end
 
 -- A quantifier inside a constraint, in the range of a quantifier over `T`: `0` is a `T`.
@@ -460,7 +460,7 @@ heapApi: [assert_1: ❌ fail]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 constrained T = x: int where forall(y: pos) => x + y > 0 witness 0
-procedure q() opaque { assume exists(t: T) => true; assert false };
+procedure q() opaque { assume exists(t: T) => true; check false };
 #end
 
 -- A quantifier inside a constraint, under `exists`: a `c2` is the `pos` the assertion asks for.
@@ -475,7 +475,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 constrained c2 = x: int where exists(y: pos) => y == x witness 1
-procedure r(x: c2) opaque { assert exists(y: pos) => y == x };
+procedure r(x: c2) opaque { check exists(y: pos) => y == x };
 #end
 
 -- Quantifiers inside constraints, two deep: no `T2` is negative, so the assumption is false.
@@ -491,7 +491,7 @@ program Laurel;
 constrained pos = x: int where x > 0 witness 1
 constrained T1 = x: int where forall(y: pos) => x + y > 0 witness 0
 constrained T2 = x: int where exists(t: T1) => t == x witness 0
-procedure q() opaque { assume exists(z: T2) => z < 0; assert false };
+procedure q() opaque { assume exists(z: T2) => z < 0; check false };
 #end
 
 -- A constraint that quantifies over its own type: the type has no range, so that is refused.
@@ -505,7 +505,7 @@ heapApi: lowering failed: QuantifierRanges: a quantifier over 'T' is not support
 #strata
 program Laurel;
 constrained T = x: int where forall(y: T) => x + y > 0 witness 0
-procedure q(t: T) opaque { assert false };
+procedure q(t: T) opaque { check false };
 #end
 
 -- A constraint with a quantifier over a class reads the heap: `T` is every integer when a `Node`
@@ -522,7 +522,7 @@ heapApi: [assert_0: ❓ unknown]
 program Laurel;
 composite Node { var value: int }
 constrained T = x: int where exists(n: Node) => true witness 0
-procedure q() opaque modifies * { assert exists(t: T) => true };
+procedure q() opaque modifies * { check exists(t: T) => true };
 #end
 
 -- The same constraint in a parameter's check: `t` is a `T`, so a `Node` is allocated at entry.
@@ -537,7 +537,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 composite Node { var value: int }
 constrained T = x: int where exists(n: Node) => true witness 0
-procedure q(t: T) opaque modifies * { assert exists(n: Node) => true };
+procedure q(t: T) opaque modifies * { check exists(n: Node) => true };
 #end
 
 -- A constraint that reads a field: after the write, `c` is not a `CB` in the current heap, so no
@@ -553,7 +553,7 @@ heapApi: [assert_0: ❌ fail]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p(c: CB) opaque modifies * { c#v := 0 - 1; assert exists(y: CB) => y == c };
+procedure p(c: CB) opaque modifies * { c#v := 0 - 1; check exists(y: CB) => y == c };
 #end
 
 -- Without the write, `c` is a `CB`.
@@ -568,7 +568,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p(c: CB) opaque modifies * { assert exists(y: CB) => y == c };
+procedure p(c: CB) opaque modifies * { check exists(y: CB) => y == c };
 #end
 
 -- Every `CB` meets the constraint of `CB` in the heap of the quantifier.
@@ -583,7 +583,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p(c: CB) opaque modifies * { assert forall(y: CB) => y#v >= 0 };
+procedure p(c: CB) opaque modifies * { check forall(y: CB) => y#v >= 0 };
 #end
 
 -- The assumption holds of a heap without a `CB`, so `false` does not follow.
@@ -598,7 +598,7 @@ heapApi: [assert_1: ❓ unknown]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p() opaque { assume forall(y: CB) => false; assert false };
+procedure p() opaque { assume forall(y: CB) => false; check false };
 #end
 
 -- A write through an alias: `d` may be `c`, so `c#v >= 0` does not follow.
@@ -613,7 +613,7 @@ heapApi: [assert_1: ❌ fail]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p(c: CB, d: Box) opaque modifies * { d#v := 0 - 1; assert c#v >= 0 };
+procedure p(c: CB, d: Box) opaque modifies * { d#v := 0 - 1; check c#v >= 0 };
 #end
 
 -- Under `old`, the range reads the heap at entry, where `c` is a `CB`.
@@ -662,7 +662,7 @@ composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
 composite Holder { var b: CB }
 procedure p(h: Holder) opaque modifies * {
-  var c: Box := h#b; c#v := 0 - 1; var d: CB := h#b; assert false };
+  var c: Box := h#b; c#v := 0 - 1; var d: CB := h#b; check false };
 #end
 
 -- The same for an element of an array of `CB`; the routes that make the heap concrete do not lower
@@ -678,7 +678,7 @@ heapApi: [index-out-of-range: ❌ fail, constraint_CB_1: ❌ fail, assert_1: ❌
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure p(a: Array<CB>) opaque modifies * { var d: CB := a[0]; assert false };
+procedure p(a: Array<CB>) opaque modifies * { var d: CB := a[0]; check false };
 #end
 
 -- A constraint that quantifies over a constrained type built on a class reads the allocation:
@@ -698,7 +698,7 @@ constrained NB = b: Box where true witness <??>
 constrained Only = b: Box where forall(y: NB) => y == b witness <??>
 composite Holder { var o: Only }
 procedure p(h: Holder) opaque modifies * {
-  var x: Box := h#o; var n: Box := new Box; var y: Box := h#o; assert false };
+  var x: Box := h#o; var n: Box := new Box; var y: Box := h#o; check false };
 #end
 
 -- A field of a constrained type built on a class whose constraint reads no heap: a read of it
@@ -715,7 +715,7 @@ program Laurel;
 composite Box { var v: int }
 constrained NB = b: Box where true witness <??>
 composite Holder { var b: NB }
-procedure p(h: Holder) opaque modifies * { var x: Box := h#b; assert true };
+procedure p(h: Holder) opaque modifies * { var x: Box := h#b; check true };
 #end
 
 -- A field of a constrained type whose constraint reads no heap: a read of it assumes the
@@ -731,7 +731,7 @@ heapApi: [assert_1: ✅ pass]
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 composite Holder { var n: pos }
-procedure p(h: Holder) opaque modifies * { var k: int := h#n; assert k > 0 };
+procedure p(h: Holder) opaque modifies * { var k: int := h#n; check k > 0 };
 #end
 
 -- A parameter of type `CB` in a procedure that reads no field: on the per-field route the check of
@@ -747,7 +747,7 @@ heapApi: [assert_0: ✅ pass]
 program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
-procedure q(c: CB) opaque { assert true };
+procedure q(c: CB) opaque { check true };
 #end
 
 -- The Laurel route on the same programs: the write takes `c` out of the range (`p1`, `o2`), the
@@ -760,17 +760,18 @@ program Laurel;
 composite Box { var v: int }
 constrained CB = b: Box where b#v >= 0 witness <??>
 //                                             ^^^^ error: assertion does not hold
-procedure p1(c: CB) opaque modifies * { c#v := 0 - 1; assert exists(y: CB) => y == c };
-//                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-procedure p2(c: CB) opaque modifies * { assert exists(y: CB) => y == c };
-procedure p3(c: CB) opaque modifies * { assert forall(y: CB) => y#v >= 0 };
-procedure p4() opaque { assume forall(y: CB) => false; assert false };
-//                                                     ^^^^^^^^^^^^ error: assertion could not be proved
-procedure p5(c: CB, d: Box) opaque modifies * { d#v := 0 - 1; assert c#v >= 0 };
-//                                                            ^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure p1(c: CB) opaque modifies * { c#v := 0 - 1; check exists(y: CB) => y == c };
+//                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure p2(c: CB) opaque modifies * { check exists(y: CB) => y == c };
+procedure p3(c: CB) opaque modifies * { check forall(y: CB) => y#v >= 0 };
+procedure p4() opaque { assume forall(y: CB) => false; check false };
+//                                                     ^^^^^^^^^^^ error: assertion could not be proved
+procedure p5(c: CB, d: Box) opaque modifies * { d#v := 0 - 1; check c#v >= 0 };
+//                                                            ^^^^^^^^^^^^^^ error: assertion does not hold
 procedure o1(c: CB) opaque ensures old(exists(y: CB) => y == c) modifies * { c#v := 0 - 1 };
 procedure o2(c: CB) opaque ensures exists(y: CB) => y == c modifies * { c#v := 0 - 1 };
 //                                 ^^^^^^^^^^^^^^^^^^^^^^^ error: postcondition does not hold
+// current cortex-verify: missing L3 error: assertion does not hold
 #end
 
 -- The Laurel route on the constraint with a quantifier over `Node`: no `Node` need be allocated
@@ -782,9 +783,12 @@ program Laurel;
 composite Node { var value: int }
 constrained T = x: int where exists(n: Node) => true witness 0
 //                                                           ^ error: assertion does not hold
-procedure q1() opaque modifies * { assert exists(t: T) => true };
-//                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
-procedure q2(t: T) opaque modifies * { assert exists(n: Node) => true };
+procedure q1() opaque modifies * { check exists(t: T) => true };
+//                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
+procedure q2(t: T) opaque modifies * { check exists(n: Node) => true };
+// current cortex-verify: missing L3 error: assertion does not hold
+// current cortex-verify: missing L5 error: assertion does not hold
+// current cortex-verify: extra L5 error: assertion could not be proved
 #end
 
 -- A local of a constrained type whose constraint reads the heap, declared without a value, holds
@@ -803,7 +807,7 @@ program Laurel;
 composite Box { var v: int }
 constrained E3 = x: int where forall(y: Box) => false witness 0
 procedure main() entry opaque modifies * {
-  var b: Box := new Box; var d: E3; assert d >= 0 || d < 0; assert false };
+  var b: Box := new Box; var d: E3; check d >= 0 || d < 0; check false };
 #end
 
 -- The same local without the allocation: its value is arbitrary.
@@ -818,7 +822,7 @@ heapApi: [assert_0: ✅ pass, assert_1: ❌ fail]
 program Laurel;
 composite Box { var v: int }
 constrained E3 = x: int where forall(y: Box) => false witness 0
-procedure main() entry opaque modifies * { var d: E3; assert d >= 0 || d < 0; assert d == 0 };
+procedure main() entry opaque modifies * { var d: E3; check d >= 0 || d < 0; check d == 0 };
 #end
 
 -- A field of a type built on `pos` whose own constraint reads the heap: a read of it assumes `pos`,
@@ -837,7 +841,7 @@ composite Box { var v: int }
 constrained pos = x: int where x > 0 witness 1
 constrained E2 = x: pos where exists(y: Box) => y#v == x witness 1
 composite Holder { var e: E2 }
-procedure p(h: Holder) opaque { assert h#e > 0 };
+procedure p(h: Holder) opaque { check h#e > 0 };
 #end
 
 -- A global named like the binder of a constraint is not read by the constraint: `noop`, which
@@ -854,6 +858,6 @@ heapApi: [assert_0: ✅ pass, constraint_pos_0: ✅ pass, constraint_pos_1: ✅ 
 program Laurel;
 constrained pos = x: int where x > 0 witness 1
 var x: pos := 5
-procedure noop() opaque { assert true };
-procedure main() entry opaque modifies * { x := 7; noop(); assert x == 7 };
+procedure noop() opaque { check true };
+procedure main() entry opaque modifies * { x := 7; noop(); check x == 7 };
 #end

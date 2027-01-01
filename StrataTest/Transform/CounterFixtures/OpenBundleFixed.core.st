@@ -1,12 +1,10 @@
 program Core;
 
+// Repair of OpenBundle: savings takes firstNumber + 1; both postconditions are pinned to
+// pass (CounterPipelineBattery.lean).
+
 const Account.number : Field int;
-const Account.number_id : FieldId;
-axiom [Account.numberId]: Field.id(Account.number) == Account.number_id;
 const Account.balance : Field int;
-const Account.balance_id : FieldId;
-axiom [Account.balanceId]: Field.id(Account.balance) == Account.balance_id;
-distinct [fieldIds]: [Account.number_id, Account.balance_id];
 const Tag.Account : Tag;
 
 procedure openBundle(inout h : Heap, inout members : Map Ref bool, firstNumber : int, out checking : Ref, out savings : Ref) spec {

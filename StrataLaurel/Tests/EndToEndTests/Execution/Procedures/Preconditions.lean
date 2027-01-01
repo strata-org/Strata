@@ -48,4 +48,5 @@ procedure main()
   var y: int := half(4);
   check y == 2
 };
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end

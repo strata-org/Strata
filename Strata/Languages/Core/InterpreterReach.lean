@@ -426,12 +426,13 @@ private theorem getLFuncCall_go_ops_vars (F : Lambda.Factory CoreLParams) (e : E
   · exact ⟨rfl, fun _ => Iff.rfl⟩
 
 
-/-- Arguments `LExpr.eval` reduces fully to the values `ls` are reduced to `ls`, every one fully. -/
+/-- If `LExpr.eval` reduces each argument to the value at its position in `ls` with the result
+    `.value true`, then the terms it returns are `ls` and every result is fuel-stable (`isFull`). -/
 private theorem eval_args_split {F : Lambda.Factory CoreLParams} {σr : RStore Expression}
     {N : Nat} : ∀ {args ls : List Expression.Expr},
     args.map (LExpr.eval N F σr) = ls.map (·, .value true) →
       List.map (fun a => (LExpr.eval N F σr a).fst) args = ls ∧
-        (args.all fun a => (LExpr.eval N F σr a).snd.isValueTrue) = true
+        (args.all fun a => (LExpr.eval N F σr a).snd.isFull) = true
   | [], [], _ => ⟨rfl, rfl⟩
   | a :: args, l :: ls, h => by
     simp only [List.map_cons, List.cons.injEq] at h
@@ -453,7 +454,7 @@ private theorem eval_call_ceval {F : Lambda.Factory CoreLParams} {σr : RStore E
     LExpr.eval (N + 1) F σr e = (.const m c, .value true) := by
   obtain ⟨hmap, hall⟩ := eval_args_split hargs
   simp only [LExpr.eval, isValue_call hcall hc, hcall, hsc, LExpr.List_map_fst_map_eval,
-    LExpr.List_all_snd_isValueTrue_map_eval, hmap, hall, hb, hlits, hce, hres,
+    LExpr.List_all_snd_isFull_map_eval, hmap, hall, hb, hlits, hce, hres,
     Option.isSome_none, Bool.false_and, Bool.true_or, Bool.false_eq_true, ↓reduceIte,
     ↓reduceDIte, eval_value_identity _ _ _ _ (isValue_const_true F m c),
     LExpr.combineEvalResValueFlag_eq_pair]
@@ -504,7 +505,7 @@ private theorem eval_call_body {F : Lambda.Factory CoreLParams} {σr : RStore Ex
       some ((body.applyTypeSubst S).substFvarsLifting (fn.inputs.keys.zip ls)) :=
     (LFuncG.instantiateBody?_eq_some (fn := fn)).mpr ⟨S, hS, rfl⟩
   simp only [LExpr.eval, isValue_call hcall hc, hcall, hsc, LExpr.List_map_fst_map_eval,
-    LExpr.List_all_snd_isValueTrue_map_eval, hmap, hall, Bool.false_eq_true, ↓reduceIte]
+    LExpr.List_all_snd_isFull_map_eval, hmap, hall, Bool.false_eq_true, ↓reduceIte]
   have hg : ∀ h', fn.body.get h' = body := by rw [hb]; intro; rfl
   split
   · simp only [hg, hinst, hres, LExpr.combineEvalResValueFlag_eq_pair]

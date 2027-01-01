@@ -211,6 +211,7 @@ def deadDefElimPipelinePhase : PipelinePhase :=
   modelPreservingPipelinePhase "deadDefElim" (maintainsIdentPrefixes := true)
       DeadDefElim.deadDefElimProgram
     (requires := factSet![.noCalls, .noLoops, .noPrecondsFromFuncs, .typeAnnotated])
+    -- `noAssertOnlyCheckAssume` is declared, not proved: the phase only deletes `init`s.
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                          .noLoopInvariants, .noLoopMeasures, .staticSingleAssignment,
                          .noBetaRedexes, .noPrecondsFromFuncs, .noNondetGuards,
@@ -219,7 +220,8 @@ def deadDefElimPipelinePhase : PipelinePhase :=
                          .noPolymorphicFunctions, .typeAnnotated, .noInits, .treeForm,
                          .exitsCovered, .armsHaveObligations, .onlySmtStrings, .opsResolved,
                          .closedFunctionBodies, .groundFunctionBodies, .typesWellKinded,
-                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers])
+                         .typesWellKindedAtDeclared, .opsCoreOrMonotyped, .triggerOpsInTriggers,
+                         .noAssertOnlyCheckAssume])
 
 end -- public section
 

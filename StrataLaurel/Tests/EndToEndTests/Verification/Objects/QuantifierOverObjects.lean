@@ -53,6 +53,8 @@ procedure allocatedAtCall(c: C)
 {
   check c#f > 0
 };
+// current cortex-verify: extra L9 error: assertion does not hold
+// current cortex-verify: extra L19 error: assertion does not hold
 #end
 
 #eval testLaurelVerification <|
@@ -90,6 +92,8 @@ procedure subclassCounts()
   check forall(o: C) => o#f == 3
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L10 error: assertion does not hold
+// current cortex-verify: extra L10 error: assertion could not be proved
 #end
 
 /-! ## The type test is of the object
@@ -146,6 +150,7 @@ procedure existsOverSubclass()
   e#f := 5;
   check exists(o: C) => o#f == 5
 };
+// current cortex-verify: extra L13 error: assertion does not hold
 #end
 
 /-! ## `new` hands out a nonnegative reference in any procedure
@@ -239,6 +244,7 @@ procedure writtenNext(x: Node, y: Node)
   x#next := y;
   check exists(o: Node) => o == x#next
 };
+// current cortex-verify: missing L16 error: assertion could not be proved
 #end
 
 /-! ## A quantifier over an array type is refused
@@ -254,6 +260,7 @@ procedure overArrays()
   check forall(a: Array<int>) => true
 //                ^^^^^^^^^^ not-yet-implemented: the quantifier over 'a' ranges over the allocated arrays, which the translation to Core cannot express: it has no type test of arrays
 };
+// current cortex-verify: fails Cortex lowering failed: QuantifierRanges: a quantifier over '(Array int)' is not supported: its range, the values of that type, cannot be stated exactly
 #end
 
 /-! ## The record of `new` reaches a quantifier in a function
@@ -284,6 +291,9 @@ procedure emptyHeap()
   check anyC()
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L19 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
+// current cortex-verify: extra L19 error: assertion could not be proved
 #end
 
 /-! ## A quantifier over a class reads the heap
@@ -303,6 +313,7 @@ procedure throwsIfAny()
 //         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not-yet-implemented: a `throwsOn` guard that reads the heap is not yet supported
   }
 ;
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` guard that reads the heap is not yet supported: a guard is evaluated in the pre-state by definition, but the lowering reads it in the post-state, so a guard naming a field (`x#f`) or calling a heap-reading procedure would silently mean "held on exit". Restrict the guard to parameters.]
 #end
 
 -- The same guard on a procedure with a body that throws, and a frame on the guard.
@@ -321,6 +332,7 @@ procedure alwaysThrows(c: Counter)
   var ex: Exception := new Exception;
   throw ex
 };
+// current cortex-verify: fails Laurel resolution failed: [a `throwsOn` guard that reads the heap is not yet supported: a guard is evaluated in the pre-state by definition, but the lowering reads it in the post-state, so a guard naming a field (`x#f`) or calling a heap-reading procedure would silently mean "held on exit". Restrict the guard to parameters.]
 #end
 
 -- No "`old(...)` has no effect" warning: the object `c` that `mk` returns was not allocated on
@@ -441,6 +453,7 @@ procedure outputInRange()
   assume forall(o: Box<int>) => o#n == 7;
   check r#n == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- An object of a composite extending two instantiations is in the range of both.
@@ -459,6 +472,7 @@ procedure bothInstantiations()
   check exists(o: Box<bool>) => o == d;
   check exists(o: Box<int>) => o == d
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- In an uncalled generic procedure, checked at a witness `A`, `new Box<A>` records no tag: `A`
@@ -478,6 +492,7 @@ procedure witnessMayBeInt<A>(m: TotalMap int A)
   check forall(o: Box<int>) => o#n == 0
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion could not be proved
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite allocation, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- A quantifier over `Box<A>` there is refused: its objects may be those of any instantiation.
@@ -495,6 +510,7 @@ procedure witnessOtherClassOnly<A>(m: TotalMap int A)
   check exists(o: Box<A>) => true
 //                ^^^^^^ not-yet-implemented: the quantifier over 'o' ranges over the objects of a generic type at the type parameters of an uncalled generic procedure, which may be those of any instantiation
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 -- Known gap: a quantifier over the type parameter itself is not refused. Its binder, the witness,
@@ -513,6 +529,7 @@ procedure witnessTypeParameter<A>(m: TotalMap int A)
   var d: D := new D;
   check exists(a: A) => true
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression exists a : A :: true has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 /-! ## The Laurel route and the route through Cortex

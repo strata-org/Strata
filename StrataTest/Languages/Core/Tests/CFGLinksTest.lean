@@ -23,7 +23,8 @@ incoming outcome is one unconfirmed slice at the top of the procedure's brackete
 oracle written by hand. The tests pin: the direct link's rerun confirms a failing oracle and
 keeps a passing one as an unconfirmed slice; the guarded identity passes the outcome through
 where the unit is unchanged and reruns where it changed; precondition elimination's link maps
-an inserted check to the point before the command it guards, and the rerun decides it there. -/
+an inserted check to the point before the command it guards, and the rerun decides it there; a
+rerun that stops at an expression it cannot evaluate gives the reason `cannotEvaluateExpr`. -/
 
 namespace Strata.Test.CFGLinks
 
@@ -185,6 +186,31 @@ private def divLift (oracle : List Int) : Option (Nat × Option (List String) ×
 /-- info: some (1, some ["1", "1", "0"], none) -/
 #guard_msgs in
 #eval divLift [1, 1, 0]
+
+/-! ## A rerun that cannot evaluate an expression
+
+`U` reads `g(x)`, and `g` has no body, so the direct link's rerun stops at an expression it
+cannot evaluate: it keeps the slice unconfirmed and claims nothing, with the reason
+`cannotEvaluateExpr`. -/
+
+/-- A program whose procedure `U` reads `g(x)`, for a function `g` with no body. -/
+private def uninterp := progOf <|
+#strata
+program Core;
+function g (x : int) : int;
+procedure U(x : int, out r : int)
+cfg entry {
+  entry: { r := g(x); check [pos]: int.gt(r, 0); return; }
+};
+#end
+
+/-- info: some (1, true, Imperative.CexLift.UnconfirmedReason.cannotEvaluateExpr) -/
+#guard_msgs in
+#eval uninterp.map fun p =>
+  let o := CexLift.composeRuntime (.assert (idOf p "U" "pos") false)
+    (CFGSourceReplay.tableOf (CFGSourceReplay.procsOf p)) [CFGLinks.directCexLink "simplify" p]
+    (topOf p "U" [1, 0]) (some "U")
+  (o.slices.length, o.claim.isNone, o.reason)
 
 end Strata.Test.CFGLinks
 

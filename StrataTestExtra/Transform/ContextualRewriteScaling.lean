@@ -165,7 +165,7 @@ with the whole graph on top of its loops. The phase proves every goal. -/
 /-- The phases the test runs: up to `precondElim` as in the default order, the phase, then
     what turns a control-flow graph into obligations, ending as the default order does. -/
 def cfgPhases : String :=
-  "typeCheck,callElim,termCheck,precondElim,contextualRewrite,cfgLoopElim," ++
+  "typeCheck,desugarAsserts,callElim,termCheck,precondElim,contextualRewrite,cfgLoopElim," ++
   "insertLoopInvariantAsserts,loopElim,genOpaqueTypeParams,monomorphizeFunctions,nondetElim," ++
   "symExec,betaReduce,lambdaLift,separateVarNames"
 

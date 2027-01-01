@@ -60,6 +60,7 @@ procedure go(c: C2b)
 //              ^^^^^ error: call to 'm' is ambiguous: 'C2b' inherits it from the unrelated types A2, R2b
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'C2b' inherits it from the unrelated types A2, R2b; declare 'm' on 'C2b' to say which one is meant]
 #end
 
 /-! D3 (INTERACTION with the v5 Object-supertype edge): every composite extends a
@@ -87,6 +88,7 @@ procedure go(z: Z3)
 //              ^^^^^ error: call to 'm' is ambiguous: 'Z3' inherits it from the unrelated types P3, Q3
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'Z3' inherits it from the unrelated types P3, Q3; declare 'm' on 'Z3' to say which one is meant]
 #end
 
 /-! D4 (INTERACTION): a call to a method NO ancestor declares stays "not defined"
@@ -107,6 +109,7 @@ procedure go(a: A4b)
 //              ^^^^^^^^ error: Resolution failed: 'A4b$nope' is not defined
   check x == 1
 };
+// current cortex-verify: fails Laurel resolution failed: [Resolution failed: 'A#b$nope' is not defined]
 #end
 
 /-! D5: THREE-parent diamond. Every diamond above has exactly two incomparable
@@ -157,6 +160,7 @@ procedure go(t: T5)
 //              ^^^^^ error: call to 'm' is ambiguous: 'T5' inherits it from the unrelated types A5, B5, C5d; declare 'm' on 'T5'
   check x == 999
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'T5' inherits it from the unrelated types A5, B5, C5d; declare 'm' on 'T5' to say which one is meant]
 #end
 
 /-! D6: MIXED dominance -- a shadowed declarer must not be named as a candidate. Every
@@ -191,6 +195,7 @@ procedure go(t: T6)
 //              ^^^^^ error: call to 'm' is ambiguous: 'T6' inherits it from the unrelated types B6, C6; declare 'm' on 'T6'
   check x == 999
 };
+// current cortex-verify: fails Laurel resolution failed: [call to 'm' is ambiguous: 'T6' inherits it from the unrelated types B6, C6; declare 'm' on 'T6' to say which one is meant]
 #end
 
 /-! D7: the antichain filter must use STRICT dominance. Resolution rejects an `extending`
@@ -226,4 +231,5 @@ procedure go(t: Tc)
 //              ^^^^^ error: call to 'm' is ambiguous: 'Tc' inherits it from the unrelated types Ac, Bc, Cc; declare 'm' on 'Tc'
   check x == 999
 };
+// current cortex-verify: fails Laurel resolution failed: [a composite type can not inherit from itself, call to 'm' is ambiguous: 'Tc' inherits it from the unrelated types Ac, Bc, Cc; declare 'm' on 'Tc' to say which one is meant]
 #end

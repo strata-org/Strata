@@ -398,6 +398,8 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
   -- loop header, in scope) and annotated them.
   requires := factSet![.typeAnnotated]
   establishes := factSet![.noCFGCycles]
+  -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase, and not proved anywhere:
+  -- the invariant checks it writes are `check`s (`Cmd.check`), and it adds `havoc`s and `assume`s.
   preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops,
                         .noLoopInvariants, .noLoopMeasures, .uniqueInits,
                         .loopBodyNoInits, .noPrecondsFromFuncs, .noNondetGuards,
@@ -405,7 +407,7 @@ def cfgLoopElimPipelinePhase : PipelinePhase where
                         .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                         .opsResolved, .closedFunctionBodies,
                         .typesWellKinded, .typesWellKindedAtDeclared,
-                        .triggerOpsInTriggers]
+                        .triggerOpsInTriggers, .noAssertOnlyCheckAssume]
 
 end -- public section
 

@@ -72,6 +72,21 @@ public theorem LSort.toMonoTy_substTyVars (ρ : TyIdentifier → LSort) (s : LSo
       exact ⟨ih a List.mem_cons_self, iha fun x hx => ih x (List.mem_cons_of_mem _ hx)⟩
   | hbitvec n => rfl
 
+/-- Reading every type variable of a type as the sort `t` (`LMonoTy.sortAt`) is substituting the
+    valuation sending every type variable to `t`. -/
+public theorem LMonoTy.sortAt_eq_substTyVars (t : LSort) :
+    LMonoTy.sortAt t = LMonoTy.substTyVars (fun _ => t) := by
+  funext τ
+  induction τ with
+  | ftvar _ | bitvec _ => rfl
+  | tcons n args ih =>
+    simp only [LMonoTy.sortAt, LMonoTy.substTyVars, LSort.tcons.injEq, true_and]
+    induction args with
+    | nil => rfl
+    | cons a as iha =>
+      simp only [LMonoTy.sortAt.map, LMonoTy.substTyVars.map, List.cons.injEq]
+      exact ⟨ih a List.mem_cons_self, iha fun x hx => ih x (List.mem_cons_of_mem _ hx)⟩
+
 /-- A sort is determined by its monomorphic type. -/
 public theorem LSort.toMonoTy_injective {s t : LSort} (h : s.toMonoTy = t.toMonoTy) : s = t := by
   rw [← LSort.toMonoTy_substTyVars (fun _ => .bool) s, h, LSort.toMonoTy_substTyVars]

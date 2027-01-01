@@ -599,6 +599,9 @@ def procedureInliningPipelinePhase
   -- targets with the same map.
   let base := modelPreservingPipelinePhase "inlineProcedures" (maintainsIdentPrefixes := true)
     (requires := factSet![.wellFormedCalls, .typeAnnotated])
+    -- `noAssertOnlyCheckAssume` is declared, like every fact of this phase, and not proved
+    -- anywhere: it copies a callee's body, which has no `assert` when the program has none, and
+    -- checks an opaque callee's preconditions with `check` (`Procedure.preconditionAsserts`).
     (preserves := factSet![.wellFormedCalls, .noCFGBodies, .noCalls, .noLoops, .noLoopInvariants,
                          .noLoopMeasures, .noPrecondsFromFuncs, .noNondetGuards,
                          .noProcedureContracts,
@@ -606,7 +609,7 @@ def procedureInliningPipelinePhase
                          .noPolymorphicFunctions, .typeAnnotated, .exitsCovered,
                          .closedFunctionBodies,
                          .typesWellKinded, .typesWellKindedAtDeclared,
-                         .triggerOpsInTriggers])
+                         .triggerOpsInTriggers, .noAssertOnlyCheckAssume])
     -- The opaque types avoid the program's names with `inlineTyPrefix`, type parameters and type
     -- variables included, and the variables
     -- and labels the program's names with `inlineNamesPrefix`; neither needs the program's names

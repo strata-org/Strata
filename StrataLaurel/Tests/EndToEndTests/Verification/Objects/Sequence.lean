@@ -295,6 +295,7 @@ procedure emptyElemTypeUndetermined()
   check seqLength(seqEmpty()) == 0
 //      ^^^^^^^^^^^^^^^^^^^^^ error: cannot infer type argument 'T' of 'seqLength': the expected type does not determine it either; annotate with a concrete instantiation
 };
+// current cortex-verify: fails Laurel resolution failed: [cannot infer type argument 'T' of 'seqLength': the expected type does not determine it either; annotate with a concrete instantiation]
 #end
 
 #eval testLaurelVerification <|

@@ -35,6 +35,8 @@ procedure primitiveMismatch() opaque {
 //              ^^^^ error: expected 'int', got 'bool'
   check 1 == 1
 };
+// current cortex-resolve: missing L3 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: procedure primitiveMismatch: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 #eval testLaurelResolution <|
@@ -51,6 +53,7 @@ procedure crossCompositeMismatch()
 //              ^^^^^^^ error: expected 'Dog', got 'Cat'
   check 1 == 1
 };
+// current cortex-resolve: missing L9 error: expected 'Dog', got 'Cat'
 #end
 
 /-! ## The recursive `.Applied` arm stays strict at concrete arguments
@@ -74,6 +77,12 @@ procedure appliedArmAssignment()
 //                    ^ error: expected 'Box<bool>', got 'Box<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L9 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L8 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 #eval testLaurelResolution <|
@@ -91,6 +100,12 @@ procedure appliedArmArgument()
 //          ^ error: expected 'Box<bool>', got 'Box<int>'
   check 1 == 1
 };
+// current cortex-resolve: missing L10 error: expected 'Box<bool>', got 'Box<int>'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite allocation
+// current cortex-resolve: extra L3 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L9 strata-bug: generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites
 #end
 
 /-! ## The bare-name arm fires only on a MATCHING base
@@ -113,6 +128,9 @@ procedure bareNameWrongBase()
 //                   ^^^^^^^ error: expected 'Box<int>', got 'Dog'
   check 1 == 1
 };
+// current cortex-resolve: missing L9 error: expected 'Box<int>', got 'Dog'
+// current cortex-resolve: extra L9 not-yet-implemented: Cortex does not support generic composite types
+// current cortex-resolve: extra L2 not-yet-implemented: Cortex does not support generic composite types
 #end
 
 /-! ## The `.TVar` wildcard does not disable checking inside a polymorphic body
@@ -133,6 +151,8 @@ procedure inPolyBody<T>(x: T) returns (r: T)
 //              ^^^^ error: expected 'int', got 'bool'
   r := x
 };
+// current cortex-resolve: missing L6 error: expected 'int', got 'bool'
+// current cortex-resolve: extra L1 error: procedure inPolyBody: expression true has type bool, expected int: Impossible to unify bool with int.
 #end
 
 /-! ## An ill-typed polymorphic FUNCTION is reported by resolution
@@ -145,4 +165,5 @@ its own type parameters, so each is one fixed type and they are not interchangea
 program Laurel;
 procedure coerce<A, B>(x: A): B { return x };
 //                                       ^ error: expected 'B', got 'A'
+// current cortex-resolve: missing L2 error: expected 'B', got 'A'
 #end

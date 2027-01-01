@@ -43,12 +43,18 @@ for some `k < n`.
   its stores below the counter (`CfgBelow`, `BlockCfgBelow`), gives path conditions and
   obligations below the outcome's counter, never lowers the counter, and records the
   symbols it creates, numbered from the start's counter up to below the outcome's, newest first
-  (`Created`; a number a definition takes, `nameValue`, is recorded as no choice).
+  (`Created`; a number a definition takes, `nameValue`, is recorded as no choice);
+  `structuredShape_stepFresh`, `cfgShape_stepFresh` state this as `StepFresh`.
+* `structured_step_seed_defs`, `cfg_step_seed_defs`: the definitions an outcome adds are new
+  ones in front, each at an index from the seed up to below the outcome's counter, named by a
+  symbol of its index, with a value below its index (`DefsCreated`), and at an index no symbol
+  the outcome recorded has (`CreatedApart`).
 * `structured_stepKeeps_below`, `cfg_stepKeeps_below`: the same, the memo invariant included,
   as a property every step at a fresh seed keeps (`StepKeeps`), with the path's own counter as
   the bound, to add to a property for `exploreWith_covers_obls` (`StepClosedObls.and`).
-* `ExploredBelow`: every ended path's store and path condition, every recorded obligation and
-  every obligation in the tree mention only symbols below a counter. The explorer seeds each
+* `ExploredBelow`: every ended path's store and path condition, and the path condition and
+  condition of every recorded obligation and of every obligation in the tree, mention only
+  symbols below a counter; definitions are not bounded. The explorer seeds each
   step with its own counter `DState.next`, and raises it past every outcome's counter
   (`recordStep`); the paths still to run have their data below it (`InvAt`). That a run's result
   is `ExploredBelow` its final counter (`exploreWith_fresh`, `exploreProcWith_fresh`) is proved
@@ -105,15 +111,21 @@ theorem SymBelow.mono {pre : String} {n m : Nat} {x : CoreIdent} (h : SymBelow p
   obtain ⟨k, hk, name, rfl⟩ := h
   exact ⟨k, by omega, name, rfl⟩
 
+/-- A symbol below `k` is not a symbol numbered `k` or more. -/
+theorem SymBelow.ne_symIdent {pre : String} {k i : Nat} {x : CoreIdent} (hx : SymBelow pre k x)
+    (hi : k ≤ i) (name : String) : x ≠ symIdent pre i name := by
+  obtain ⟨j, hj, name', rfl⟩ := hx
+  intro h
+  have := symIdent_index_inj pre j i name' name h
+  omega
+
 /-- A term below the counter mentions no symbol numbered at the counter or more
     (`NoSymFrom`): a symbol's name determines its number (`symIdent_index_inj`). -/
 theorem SymsBelow.noSymFrom {pre : String} {n : Nat} {e : Expression.Expr}
     (h : SymsBelow pre n e) : NoSymFrom pre n e := by
   unfold NoSymFrom SymFrom
   intro p hp ⟨k', hk', name', he⟩
-  obtain ⟨k, hk, name, hx⟩ := h p hp
-  have hkk := symIdent_index_inj pre k k' name name' (hx.symm.trans he)
-  omega
+  exact (h p hp).ne_symIdent hk' name' he
 
 /-- `SymsBelow` holds at every larger counter. -/
 theorem SymsBelow.mono {pre : String} {n m : Nat} {e : Expression.Expr} (h : SymsBelow pre n e)
@@ -286,29 +298,90 @@ theorem Created.mem {pre : String} {a : Nat} :
       exact ⟨k', ty', name', h1, by omega, h3⟩
   | .merge _ _ _ :: _, _, _, h, _ => h.elim
 
+/-- `DefsCreated pre a l b`: `l` (newest first) are definitions with strictly decreasing indices
+    from below `b` down to at least `a`, each named by a symbol of its index, with a value that
+    mentions only symbols below its index. -/
+def DefsCreated (pre : String) (a : Nat) : List Def → Nat → Prop
+  | [], b => a ≤ b
+  | d :: l, b => d.idx < b ∧ (∃ ty name, d.sym = mkSym pre d.idx ty name) ∧
+      SymsBelow pre d.idx d.value ∧ DefsCreated pre a l d.idx
+
+/-- A list of created definitions ends at a counter no smaller than where it starts. -/
+theorem DefsCreated.le {pre : String} {a : Nat} :
+    ∀ {l : List Def} {b : Nat}, DefsCreated pre a l b → a ≤ b
+  | [], _, h => h
+  | _ :: _, _, h => by have := DefsCreated.le h.2.2.2; have := h.1; omega
+
+/-- Created definitions up to `b` are created definitions up to any larger counter. -/
+theorem DefsCreated.mono {pre : String} {a : Nat} :
+    ∀ {l : List Def} {b b' : Nat}, DefsCreated pre a l b → b ≤ b' → DefsCreated pre a l b'
+  | [], _, _, h, hb => Nat.le_trans h hb
+  | _ :: _, _, _, h, hb => ⟨Nat.lt_of_lt_of_le h.1 hb, h.2⟩
+
+/-- Created definitions compose: those from `a` up to `m`, then those from `m` up to `b`. -/
+theorem DefsCreated.append {pre : String} {a m : Nat} {l₁ : List Def}
+    (h₁ : DefsCreated pre a l₁ m) :
+    ∀ {l₂ : List Def} {b : Nat}, DefsCreated pre m l₂ b → DefsCreated pre a (l₂ ++ l₁) b
+  | [], _, h => h₁.mono h
+  | _ :: _, _, h => ⟨h.1, h.2.1, h.2.2.1, DefsCreated.append h₁ h.2.2.2⟩
+
+/-- Every created definition from `a` up to `b` has an index from `a` up to below `b`, is named
+    by a symbol of its index, and has a value below its index. -/
+theorem DefsCreated.mem {pre : String} {a : Nat} :
+    ∀ {l : List Def} {b : Nat} {d : Def}, DefsCreated pre a l b → d ∈ l →
+      a ≤ d.idx ∧ d.idx < b ∧ (∃ ty name, d.sym = mkSym pre d.idx ty name) ∧
+        SymsBelow pre d.idx d.value
+  | [], _, _, _, hd => by simp at hd
+  | e :: l, _, d, h, hd => by
+    rcases List.mem_cons.1 hd with rfl | hd
+    · exact ⟨h.2.2.2.le, h.1, h.2.1, h.2.2.1⟩
+    · obtain ⟨h1, h2, h3, h4⟩ := DefsCreated.mem h.2.2.2 hd
+      exact ⟨h1, by have := h.1; omega, h3, h4⟩
+
+/-- Created definitions have pairwise distinct indices. -/
+theorem DefsCreated.idx_nodup {pre : String} {a : Nat} :
+    ∀ {l : List Def} {b : Nat}, DefsCreated pre a l b → (l.map (·.idx)).Nodup
+  | [], _, _ => List.nodup_nil
+  | d :: l, _, h => by
+    refine List.nodup_cons.2 ⟨fun hm => ?_, DefsCreated.idx_nodup h.2.2.2⟩
+    obtain ⟨e, he, hei⟩ := List.mem_map.1 hm
+    have hlt : e.idx < d.idx := (DefsCreated.mem h.2.2.2 he).2.1
+    have heq : e.idx = d.idx := hei
+    omega
+
+/-- The symbols `new` records (choices) and the definitions `nd` have different indices. -/
+def CreatedApart (pre : String) (new : List Choice) (nd : List Def) : Prop :=
+  ∀ d ∈ nd, ∀ k ty name, Choice.sym (mkSym pre k ty name) ∈ new → k ≠ d.idx
+
 /-! ## A program logic for `ForkM` -/
 
-/-- From every path state whose counter satisfies `Pre` and whose path condition and
-    obligations mention only symbols below its counter, every outcome of `x` keeps that, its
+/-- From every path state whose counter satisfies `Pre` and that is `PathBelow` its counter (its
+    path condition, its obligations' path conditions and conditions, and its definitions mention
+    only symbols below it, and its memo is sound), every outcome of `x` keeps that, its
     value satisfies `Q` at the outcome's counter, and the outcome's record of choices adds to
     the start's symbols numbered from the start's counter up to below the outcome's
-    (`Created`). -/
+    (`Created`), and its definitions are new ones in front of the start's, numbered in the same
+    range (`DefsCreated`), at indices no recorded symbol has (`CreatedApart`). -/
 private def Fr {α : Type} (c : ExploreCfg) (Pre : Nat → Prop) (x : ForkM α)
     (Q : α → Nat → Prop) : Prop :=
   ∀ st, Pre st.next → PathBelow c.pre st.next st → ∀ o ∈ x c st,
     PathBelow c.pre o.2.next o.2 ∧ (∀ a, o.1 = .ok a → Q a o.2.next) ∧
-    ∃ new, o.2.choices = new ++ st.choices ∧ Created c.pre st.next new o.2.next
+    ∃ new nd, o.2.choices = new ++ st.choices ∧ Created c.pre st.next new o.2.next ∧
+      o.2.defs = nd ++ st.defs ∧ DefsCreated c.pre st.next nd o.2.next ∧
+      CreatedApart c.pre new nd
 
 variable {c : ExploreCfg}
 
 /-- A property of the counter is monotone. -/
 private def MonoN (R : Nat → Prop) : Prop := ∀ n m, n ≤ m → R n → R m
 
-/-- An outcome that keeps the path state. -/
-private theorem fr_same {st : PathState} (h : PathBelow c.pre st.next st) :
-    PathBelow c.pre st.next st ∧ ∃ new, st.choices = new ++ st.choices ∧
-      Created c.pre st.next new st.next :=
-  ⟨h, [], rfl, Nat.le_refl _⟩
+/-- A path state with no new symbols and no new definitions meets `Fr`'s condition on what an
+    outcome creates. -/
+private theorem fr_none (st : PathState) :
+    ∃ new nd, st.choices = new ++ st.choices ∧ Created c.pre st.next new st.next ∧
+      st.defs = nd ++ st.defs ∧ DefsCreated c.pre st.next nd st.next ∧
+      CreatedApart c.pre new nd :=
+  ⟨[], [], rfl, Nat.le_refl _, rfl, Nat.le_refl _, fun _ h => by cases h⟩
 
 /-- `pure a` satisfies `Q` when `Pre` implies `Q a`. -/
 private theorem fr_pure {α : Type} {Pre : Nat → Prop} {Q : α → Nat → Prop} (a : α)
@@ -316,7 +389,7 @@ private theorem fr_pure {α : Type} {Pre : Nat → Prop} {Q : α → Nat → Pro
   intro st hp hs o ho
   simp only [pure, List.mem_cons, List.not_mem_nil, or_false] at ho
   subst ho
-  exact ⟨hs, fun b hb => by cases hb; exact h _ hp, [], rfl, Nat.le_refl _⟩
+  exact ⟨hs, fun b hb => by cases hb; exact h _ hp, fr_none _⟩
 
 /-- `throw r` satisfies every postcondition. -/
 private theorem fr_throw {α : Type} {Pre : Nat → Prop} {Q : α → Nat → Prop} (r : StopReason) :
@@ -324,7 +397,7 @@ private theorem fr_throw {α : Type} {Pre : Nat → Prop} {Q : α → Nat → Pr
   intro st _ hs o ho
   simp only [throw, List.mem_cons, List.not_mem_nil, or_false] at ho
   subst ho
-  exact ⟨hs, fun _ hb => by simp at hb, [], rfl, Nat.le_refl _⟩
+  exact ⟨hs, fun _ hb => by simp at hb, fr_none _⟩
 
 /-- Sequencing: `x` establishes `Q₁`, from which each continuation establishes `Q₂`. -/
 private theorem fr_bind {α β : Type} {Pre : Nat → Prop} {Q₁ : α → Nat → Prop}
@@ -335,15 +408,30 @@ private theorem fr_bind {α β : Type} {Pre : Nat → Prop} {Q₁ : α → Nat �
       | .ok a => f a c st'
       | .stop r => [(.stop r, st')] := ho
   obtain ⟨⟨o1, st1⟩, h1, ho⟩ := List.mem_flatMap.1 ho'
-  obtain ⟨hs1, hq1, new1, hc1, hcr1⟩ := hx st hp hs _ h1
+  obtain ⟨hs1, hq1, new1, nd1, hc1, hcr1, hd1, hdc1, hap1⟩ := hx st hp hs _ h1
   cases o1 with
   | ok a =>
-    obtain ⟨hs2, hq2, new2, hc2, hcr2⟩ := hf a st1 (hq1 a rfl) hs1 o ho
-    exact ⟨hs2, hq2, new2 ++ new1, by rw [hc2, hc1, List.append_assoc], hcr1.append hcr2⟩
+    obtain ⟨hs2, hq2, new2, nd2, hc2, hcr2, hd2, hdc2, hap2⟩ := hf a st1 (hq1 a rfl) hs1 o ho
+    refine ⟨hs2, hq2, new2 ++ new1, nd2 ++ nd1, by rw [hc2, hc1, List.append_assoc],
+      hcr1.append hcr2, by rw [hd2, hd1, List.append_assoc], hdc1.append hdc2, ?_⟩
+    intro d hd k ty name hk
+    rcases List.mem_append.1 hd with hd | hd <;> rcases List.mem_append.1 hk with hk | hk
+    · exact hap2 d hd k ty name hk
+    · obtain ⟨k', _, _, _, hk', he⟩ := Created.mem hcr1 hk
+      have e1 := (mkSym_index_ty_inj he).1
+      have e2 := (DefsCreated.mem hdc2 hd).1
+      dsimp only at hk'
+      omega
+    · obtain ⟨k', _, _, hk1, _, he⟩ := Created.mem hcr2 hk
+      have e1 := (mkSym_index_ty_inj he).1
+      have e2 := (DefsCreated.mem hdc1 hd).2.1
+      dsimp only at hk1 e2
+      omega
+    · exact hap1 d hd k ty name hk
   | stop r =>
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
-    exact ⟨hs1, fun _ hb => by simp at hb, new1, hc1, hcr1⟩
+    exact ⟨hs1, fun _ hb => by simp at hb, new1, nd1, hc1, hcr1, hd1, hdc1, hap1⟩
 
 /-- A stronger precondition and a weaker postcondition. -/
 private theorem fr_conseq {α : Type} {Pre Pre' : Nat → Prop} {Q Q' : α → Nat → Prop}
@@ -358,8 +446,8 @@ private theorem fr_frame {α : Type} {Pre R : Nat → Prop} {Q : α → Nat → 
     (hx : Fr c Pre x Q) (hR : MonoN R) :
     Fr c (fun n => Pre n ∧ R n) x (fun a n => Q a n ∧ R n) := by
   intro st hp hs o ho
-  obtain ⟨h1, h2, new, h3, h4⟩ := hx st hp.1 hs o ho
-  exact ⟨h1, fun a ha => ⟨h2 a ha, hR _ _ h4.le hp.2⟩, new, h3, h4⟩
+  obtain ⟨h1, h2, new, nd, h3, h4, h5⟩ := hx st hp.1 hs o ho
+  exact ⟨h1, fun a ha => ⟨h2 a ha, hR _ _ h4.le hp.2⟩, new, nd, h3, h4, h5⟩
 
 /-- `forM` of computations that each keep `Pre` keeps `Pre`. -/
 private theorem fr_forM {α : Type} {Pre : Nat → Prop} (f : α → ForkM PUnit) :
@@ -409,13 +497,14 @@ private theorem fr_choose {Pre : Nat → Prop} (hPre : MonoN Pre) (name : String
     subst ho
     refine ⟨⟨fun p hp => (hs.pc p hp).mono (Nat.le_succ _),
       fun o ho => (hs.segment o ho).mono (Nat.le_succ _), hs.defs.mono (Nat.le_succ _), hs.memo⟩,
-      fun a ha => ?_, [.sym (mkSym c.pre st.next mty name)], rfl,
-      st.next, mty, name, Nat.lt_succ_self _, rfl, Nat.le_refl _⟩
+      fun a ha => ?_, [.sym (mkSym c.pre st.next mty name)], [], rfl,
+      ⟨st.next, mty, name, Nat.lt_succ_self _, rfl, Nat.le_refl _⟩, rfl, Nat.le_succ _,
+      fun _ h => by cases h⟩
     cases ha
     exact ⟨symsBelow_mkSym _ _ _ (by simp), hPre _ _ (by simp) hp⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
-    exact ⟨hs, fun _ hb => by simp at hb, [], rfl, Nat.le_refl _⟩
+    exact ⟨hs, fun _ hb => by simp at hb, fr_none _⟩
 
 /-- The condition of an event mentions no name with the symbol prefix, and is evaluated on a
     store below the counter under a well-formed factory. -/
@@ -435,11 +524,10 @@ private theorem fr_evalCond {Pre : Nat → Prop}
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
     obtain ⟨h1, h2, h3⟩ := harg _ hp
-    exact ⟨hs, fun a ha => by cases ha; exact ⟨symEval_symsBelow h3 h1 h2 hv, hp⟩, [], rfl,
-      Nat.le_refl _⟩
+    exact ⟨hs, fun a ha => by cases ha; exact ⟨symEval_symsBelow h3 h1 h2 hv, hp⟩, fr_none _⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
-    exact ⟨hs, fun _ hb => by simp at hb, [], rfl, Nat.le_refl _⟩
+    exact ⟨hs, fun _ hb => by simp at hb, fr_none _⟩
 
 /-- Replacing subterms of a term by symbols of definitions (`Replaced`) that are below the counter
     keeps the term below it. -/
@@ -488,11 +576,10 @@ private theorem fr_assumeCond {R : Nat → Prop} (l : String) (v : Expression.Ex
   split at ho
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
-    exact ⟨hs, fun _ _ => hp.2, [], rfl, Nat.le_refl _⟩
+    exact ⟨hs, fun _ _ => hp.2, fr_none _⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     subst ho
-    refine ⟨⟨fun p hp' => ?_, hs.segment, hs.defs, hs.memo⟩, fun _ _ => hp.2, [], rfl,
-      Nat.le_refl _⟩
+    refine ⟨⟨fun p hp' => ?_, hs.segment, hs.defs, hs.memo⟩, fun _ _ => hp.2, fr_none _⟩
     rcases List.mem_cons.1 hp' with rfl | hp'
     · exact hs.rewrite hp.1
     · exact hs.pc p hp'
@@ -505,8 +592,7 @@ private theorem fr_record {R : Nat → Prop} (k : OblKind)
   unfold record at ho
   simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
   subst ho
-  refine ⟨⟨hs.pc, fun ob hob => ?_, hs.defs, hs.memo⟩, fun _ _ => hp.2, [], rfl,
-    Nat.le_refl _⟩
+  refine ⟨⟨hs.pc, fun ob hob => ?_, hs.defs, hs.memo⟩, fun _ _ => hp.2, fr_none _⟩
   rcases List.mem_cons.1 hob with rfl | hob
   · exact ⟨hs.pc, hp.1⟩
   · exact hs.segment ob hob
@@ -550,14 +636,14 @@ private theorem fr_branch {Pre : Nat → Prop} (F : Lambda.Factory CoreLParams)
       · exact hs.pc p hp', hs.segment, hs.defs, hs.memo⟩
   split at ho
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-    subst ho; exact ⟨hs, fun _ _ => hp, [], rfl, Nat.le_refl _⟩
+    subst ho; exact ⟨hs, fun _ _ => hp, fr_none _⟩
   · split at ho
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
-      subst ho; exact ⟨hs, fun _ _ => hp, [], rfl, Nat.le_refl _⟩
+      subst ho; exact ⟨hs, fun _ _ => hp, fr_none _⟩
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
       rcases ho with rfl | rfl
-      · exact ⟨hcons _ _ hg', fun _ _ => hp, [], rfl, Nat.le_refl _⟩
-      · exact ⟨hcons _ _ (symsBelow_negate hg'), fun _ _ => hp, [], rfl, Nat.le_refl _⟩
+      · exact ⟨hcons _ _ hg', fun _ _ => hp, fr_none _⟩
+      · exact ⟨hcons _ _ (symsBelow_negate hg'), fun _ _ => hp, fr_none _⟩
 
 /-! ## Commands -/
 
@@ -605,15 +691,18 @@ private theorem fr_nameValue {Pre : Nat → Prop} (hPre : MonoN Pre) (x : CoreId
   intro st hp hs o ho
   rcases nameValue_spec x v c st with hn | ⟨_, t, -, hf, hn⟩ | ⟨ty, -, -, hn⟩ <;>
     rw [hn] at ho <;> simp only [List.mem_singleton] at ho <;> subst ho
-  · exact ⟨hs, fun a ha => by cases ha; exact ⟨hp.2, hp.1⟩, [], rfl, Nat.le_refl _⟩
+  · exact ⟨hs, fun a ha => by cases ha; exact ⟨hp.2, hp.1⟩, fr_none _⟩
   · obtain ⟨_, i, hi, -⟩ := hs.memo.find? hf
-    exact ⟨hs, fun a ha => by cases ha; exact ⟨(hs.defs _ hi).1, hp.1⟩, [], rfl, Nat.le_refl _⟩
+    exact ⟨hs, fun a ha => by cases ha; exact ⟨(hs.defs _ hi).1, hp.1⟩, fr_none _⟩
   · have hsym : SymsBelow c.pre (st.next + 1) (mkSym c.pre st.next ty x.name) :=
       symsBelow_mkSym _ _ _ (Nat.lt_succ_self _)
     refine ⟨⟨fun p hp' => (hs.pc p hp').mono (Nat.le_succ _),
       fun o ho' => (hs.segment o ho').mono (Nat.le_succ _), fun d hd => ?_,
       (hs.memo.mono fun d hd => List.mem_cons_of_mem _ hd).insert ⟨_, List.mem_cons_self⟩⟩,
-      fun a ha => ?_, [], rfl, Nat.le_succ _⟩
+      fun a ha => ?_, [],
+      [{ sym := mkSym c.pre st.next ty x.name, value := v, idx := st.next }], rfl,
+      Nat.le_succ _, rfl, ⟨Nat.lt_succ_self _, ⟨ty, x.name, rfl⟩, hp.2, Nat.le_refl _⟩,
+      fun _ _ _ _ _ h => by cases h⟩
     · rcases List.mem_cons.1 hd with rfl | hd
       · exact ⟨hsym, hp.2.mono (Nat.le_succ _)⟩
       · exact ⟨(hs.defs d hd).1.mono (Nat.le_succ _), (hs.defs d hd).2.mono (Nat.le_succ _)⟩
@@ -1027,7 +1116,8 @@ theorem structured_step_fresh (fuel : Nat) (k : StmtConfig c) (st : PathState)
     ∀ o ∈ (structuredShape c).step fuel k c st,
       PathBelow c.pre o.2.next o.2 ∧ (∀ k', o.1 = .ok k' → CfgBelow c o.2.next k') ∧
       ∃ new, o.2.choices = new ++ st.choices ∧ Created c.pre st.next new o.2.next :=
-  fr_stepInterp fuel k st hk hst
+  fun o ho => let ⟨h1, h2, new, _, h3, h4, _⟩ := fr_stepInterp fuel k st hk hst o ho
+    ⟨h1, h2, new, h3, h4⟩
 
 /-- A step of a CFG body from a configuration `BlockCfgBelow` and a path state `PathBelow` its
     counter: every outcome's path state is `PathBelow` the outcome's counter, a continuing
@@ -1039,7 +1129,8 @@ theorem cfg_step_fresh (g : Core.DetCFG) (fuel : Nat) (k : BlockConfig c) (st : 
     ∀ o ∈ (cfgShape c g).step fuel k c st,
       PathBelow c.pre o.2.next o.2 ∧ (∀ k', o.1 = .ok k' → BlockCfgBelow c o.2.next k') ∧
       ∃ new, o.2.choices = new ++ st.choices ∧ Created c.pre st.next new o.2.next :=
-  fr_stepInterpCFG fuel k st hk hst
+  fun o ho => let ⟨h1, h2, new, _, h3, h4, _⟩ := fr_stepInterpCFG fuel k st hk hst o ho
+    ⟨h1, h2, new, h3, h4⟩
 
 /-- A structured step as the explorer runs it, with the counter seeded at `seed` and no recorded
     obligations: from a configuration `CfgBelow seed` and a path condition below `seed`, every
@@ -1074,6 +1165,36 @@ theorem cfg_step_seed_fresh (g : Core.DetCFG) (fuel seed : Nat) (k : BlockConfig
     cfg_step_fresh g fuel k (stepInput (cfgShape c g) k st seed) hk
       ⟨hpc, (fun _ h => by cases h), hdefs, hmemo⟩ o ho
   exact ⟨h4.le, h1, h2, new, h3, h4⟩
+
+/-- The definitions a structured step adds, as the explorer runs it with the counter seeded at
+    `seed`: from a configuration `CfgBelow seed` and a path condition and definitions below
+    `seed`, every outcome's definitions are new ones in front of the start's, with strictly
+    decreasing indices from below the outcome's counter down to at least `seed`, each named by a
+    symbol of its index and with a value below its index (`DefsCreated`), at indices no symbol
+    the outcome recorded has (`CreatedApart`; the recorded symbols are `Created` in the same
+    range). -/
+theorem structured_step_seed_defs (fuel seed : Nat) (k : StmtConfig c) (st : PathState)
+    (hk : CfgBelow c seed k) (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2.1)
+    (hdefs : DefsBelow c.pre seed st.defs) (hmemo : MemoSound st.memo st.defs) :
+    ∀ o ∈ (structuredShape c).step fuel k c (stepInput (structuredShape c) k st seed),
+      ∃ new nd, o.2.choices = new ++ st.choices ∧ Created c.pre seed new o.2.next ∧
+        o.2.defs = nd ++ st.defs ∧ DefsCreated c.pre seed nd o.2.next ∧
+        CreatedApart c.pre new nd :=
+  fun o ho => (fr_stepInterp fuel k (stepInput (structuredShape c) k st seed) hk
+    ⟨hpc, (fun _ h => by cases h), hdefs, hmemo⟩ o ho).2.2
+
+/-- The definitions a CFG step adds, as the explorer runs it: as `structured_step_seed_defs`,
+    for `BlockCfgBelow`. -/
+theorem cfg_step_seed_defs (g : Core.DetCFG) (fuel seed : Nat) (k : BlockConfig c)
+    (st : PathState) (hk : BlockCfgBelow c seed k)
+    (hpc : ∀ p ∈ st.pc, SymsBelow c.pre seed p.2.1) (hdefs : DefsBelow c.pre seed st.defs)
+    (hmemo : MemoSound st.memo st.defs) :
+    ∀ o ∈ (cfgShape c g).step fuel k c (stepInput (cfgShape c g) k st seed),
+      ∃ new nd, o.2.choices = new ++ st.choices ∧ Created c.pre seed new o.2.next ∧
+        o.2.defs = nd ++ st.defs ∧ DefsCreated c.pre seed nd o.2.next ∧
+        CreatedApart c.pre new nd :=
+  fun o ho => (fr_stepInterpCFG fuel k (stepInput (cfgShape c g) k st seed) hk
+    ⟨hpc, (fun _ h => by cases h), hdefs, hmemo⟩ o ho).2.2
 
 /-! ## The explorer -/
 
@@ -1118,6 +1239,12 @@ theorem PcBelow.mono {pre : String} {n m : Nat} {pc : List PCEntry}
 def StateBelow (pre : String) (n : Nat) (st : PathState) : Prop :=
   PcBelow pre n st.pc ∧ DefsBelow pre n st.defs ∧ MemoSound st.memo st.defs
 
+/-- A path state with no path condition and no definitions, whose memo is sound for them, is
+    `StateBelow` at every counter. -/
+theorem StateBelow.start {pre : String} {n : Nat} {st : PathState} (hpc : st.pc = [])
+    (hdefs : st.defs = []) (hms : MemoSound st.memo st.defs) : StateBelow pre n st :=
+  ⟨(fun p hp => by rw [hpc] at hp; cases hp), (fun d hd => by rw [hdefs] at hd; cases hd), hms⟩
+
 /-- `StateBelow` holds at every larger counter. -/
 theorem StateBelow.mono {pre : String} {n m : Nat} {st : PathState} (h : StateBelow pre n st)
     (hnm : n ≤ m) : StateBelow pre m st :=
@@ -1128,7 +1255,8 @@ theorem PathBelow.stateBelow {pre : String} {n : Nat} {st : PathState} (h : Path
     StateBelow pre n st :=
   ⟨h.pc, h.defs, h.memo⟩
 
-/-- Every obligation of every node of the tree mentions only symbols below `n`. -/
+/-- The path condition and condition of every obligation of every node of the tree mention only
+    symbols below `n`. -/
 def NodesBelow (pre : String) (n : Nat) (nodes : Array Node) : Prop :=
   ∀ (k : Nat) (nd : Node), nodes[k]? = some nd → ∀ o ∈ nd.obls, OblBelow pre n o
 
@@ -1153,17 +1281,32 @@ private theorem nodesBelow_of_po {pre : String} {n : Nat} {a b : Array Node}
     exact hb k nd' hbk o (hpo.2.2 ▸ ho)
 
 /-- What a step of the engine keeps, for a property `P` of a configuration at a counter: from a
-    configuration with `P` at `seed` and a path condition below `seed`, every outcome's counter
-    is at least `seed`, its path condition and obligations mention only symbols below its
-    counter, and a continuing outcome's configuration has `P` at it. -/
+    configuration with `P` at `seed` and a path state below `seed`, every outcome's counter is
+    at least `seed`, its path state is `PathBelow` its counter, and a continuing outcome's
+    configuration has `P` at it. -/
 def StepFresh (sh : ProcBodyShape scfg C) (P : C → Nat → Prop) : Prop :=
   ∀ fuel seed k (st : PathState), P k seed → StateBelow scfg.pre seed st →
     ∀ o ∈ sh.step fuel k scfg (stepInput sh k st seed),
       seed ≤ o.2.next ∧ PathBelow scfg.pre o.2.next o.2 ∧ ∀ k', o.1 = .ok k' → P k' o.2.next
 
-/-- The explorer's state at the counter `n`: every path still to run has `P` and a path
-    condition below `n`, every ended path has a store and a path condition below `n`, and every
-    recorded obligation and every obligation in the tree mentions only symbols below `n`. -/
+/-- A structured body's steps keep its configurations below the counter (`CfgBelow`). -/
+theorem structuredShape_stepFresh (scfg : ExploreCfg) :
+    StepFresh (structuredShape scfg) (fun k n => CfgBelow scfg n k) :=
+  fun fuel seed k st hk hpc o ho =>
+    let h := structured_step_seed_fresh fuel seed k st hk hpc.1 hpc.2.1 hpc.2.2 o ho
+    ⟨h.1, h.2.1, h.2.2.1⟩
+
+/-- A CFG body's steps keep its configurations below the counter (`BlockCfgBelow`). -/
+theorem cfgShape_stepFresh (scfg : ExploreCfg) (g : Core.DetCFG) :
+    StepFresh (cfgShape scfg g) (fun k n => BlockCfgBelow scfg n k) :=
+  fun fuel seed k st hk hpc o ho =>
+    let h := cfg_step_seed_fresh g fuel seed k st hk hpc.1 hpc.2.1 hpc.2.2 o ho
+    ⟨h.1, h.2.1, h.2.2.1⟩
+
+/-- The explorer's state at the counter `n`: every path still to run has `P` and a path state
+    below `n`, every ended path has a store and a path condition below `n`, and the path
+    condition and condition of every recorded obligation and of every obligation in the tree
+    mention only symbols below `n`. -/
 private def InvAt (P : C → Nat → Prop) (n : Nat) (s : DState C σ) : Prop :=
   (∀ k ∈ s.liveKeys, P k.1 n ∧ StateBelow scfg.pre n k.2.1) ∧
   (∀ en ∈ s.ended, StoreBelow scfg.pre n en.env.store.get ∧ PcBelow scfg.pre n en.st.pc) ∧
@@ -1213,6 +1356,39 @@ private theorem nodesBelow_push {pre : String} {n : Nat} {nodes : Array Node} {n
   · cases hk; rw [hnd] at ho; simp at ho
   · exact h k nd' hk o ho
 
+/-- Every target `placeInTree` gives is an outcome. -/
+private theorem placeInTree_outs (nodes : Array Node) (e : Entry C σ) (outs : Outcomes C) :
+    ∀ t ∈ (placeInTree nodes e outs).2, (t.1, t.2.1) ∈ outs := by
+  have hfold : ∀ (l : List ((Out C × PathState) × Nat)) (ns : Array Node)
+      (ts : List (Out C × PathState × Nat × Bool)), (∀ x ∈ l, x.1 ∈ outs) →
+      (∀ t ∈ ts, (t.1, t.2.1) ∈ outs) →
+      let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
+        (x : (Out C × PathState) × Nat) =>
+          let i := acc.1.size
+          let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
+                                 startPc := x.1.2.pc, startDefs := x.1.2.defs }
+          (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
+      ∀ t ∈ r.2, (t.1, t.2.1) ∈ outs := by
+    intro l
+    induction l with
+    | nil => intro ns ts _ h2; exact h2
+    | cons x l ih =>
+      intro ns ts hl h2
+      simp only [List.foldl_cons]
+      refine ih _ _ (fun y hy => hl y (List.mem_cons_of_mem _ hy)) fun t ht => ?_
+      rcases List.mem_append.1 ht with ht | ht
+      · exact h2 t ht
+      · simp only [List.mem_singleton] at ht
+        subst ht
+        exact hl x (List.mem_cons_self ..)
+  unfold placeInTree
+  split
+  · intro t ht
+    simp only [List.mem_singleton] at ht
+    subst ht
+    exact List.mem_singleton_self _
+  · exact hfold outs.zipIdx _ [] (fun x hx => List.fst_mem_of_mem_zipIdx hx) (by simp)
+
 /-- Putting a step's outcomes in the tree keeps `NodesBelow` when the outcomes' obligations
     are below the counter; every target is an outcome. -/
 private theorem placeInTree_fresh {pre : String} {n : Nat} (nodes : Array Node) (e : Entry C σ)
@@ -1222,37 +1398,28 @@ private theorem placeInTree_fresh {pre : String} {n : Nat} (nodes : Array Node) 
       ∀ t ∈ (placeInTree nodes e outs).2, (t.1, t.2.1) ∈ outs := by
   have hfold : ∀ (l : List ((Out C × PathState) × Nat)) (ns : Array Node)
       (ts : List (Out C × PathState × Nat × Bool)), (∀ x ∈ l, x.1 ∈ outs) →
-      NodesBelow pre n ns → (∀ t ∈ ts, (t.1, t.2.1) ∈ outs) →
+      NodesBelow pre n ns →
       let r := l.foldl (fun (acc : Array Node × List (Out C × PathState × Nat × Bool))
         (x : (Out C × PathState) × Nat) =>
           let i := acc.1.size
           let ns := acc.1.push { parent := some e.node, cond := x.1.2.pc.head?.map (·.2.1),
                                  startPc := x.1.2.pc, startDefs := x.1.2.defs }
           (addObls ns i x.1.2.segment, acc.2 ++ [(x.1.1, x.1.2, i, x.2 == 0)])) (ns, ts)
-      NodesBelow pre n r.1 ∧ ∀ t ∈ r.2, (t.1, t.2.1) ∈ outs := by
+      NodesBelow pre n r.1 := by
     intro l
     induction l with
-    | nil => intro ns ts _ h1 h2; exact ⟨h1, h2⟩
+    | nil => intro ns ts _ h1; exact h1
     | cons x l ih =>
-      intro ns ts hl h1 h2
+      intro ns ts hl h1
       simp only [List.foldl_cons]
-      refine ih _ _ (fun y hy => hl y (List.mem_cons_of_mem _ hy))
+      exact ih _ _ (fun y hy => hl y (List.mem_cons_of_mem _ hy))
         (nodesBelow_addObls _ (nodesBelow_push h1 rfl) (ho _ (hl x (List.mem_cons_self ..))))
-        fun t ht => ?_
-      rcases List.mem_append.1 ht with ht | ht
-      · exact h2 t ht
-      · simp only [List.mem_singleton] at ht
-        subst ht
-        exact hl x (List.mem_cons_self ..)
+  refine ⟨?_, placeInTree_outs nodes e outs⟩
   unfold placeInTree
   split
-  · rename_i o st
-    refine ⟨nodesBelow_addObls _ hn (ho _ (List.mem_singleton_self _)), fun t ht => ?_⟩
-    simp only [List.mem_singleton] at ht
-    subst ht
-    exact List.mem_singleton_self _
+  · exact nodesBelow_addObls _ hn (ho _ (List.mem_singleton_self _))
   · exact hfold outs.zipIdx _ [] (fun x hx => List.fst_mem_of_mem_zipIdx hx)
-      (nodesBelow_setStatus _ _ hn) (by simp)
+      (nodesBelow_setStatus _ _ hn)
 
 /-! ### Placing outcomes -/
 
@@ -1445,8 +1612,8 @@ private theorem markUnfinished_fresh (sh : ProcBodyShape scfg C) {P : C → Nat 
   simpa only [DState.liveKeys, DState.live, h1, h2] using hk
 
 /-- What the run's result keeps at the counter `n`: every ended path's store and path
-    condition, every recorded obligation and every obligation in the tree mention only symbols
-    below `n`. -/
+    condition, and the path condition and condition of every recorded obligation and of every
+    obligation in the tree, mention only symbols below `n`. Definitions are not bounded. -/
 def ExploredBelow (pre : String) (n : Nat) (r : Explored σ) : Prop :=
   (∀ en ∈ r.ended, StoreBelow pre n en.env.store.get ∧ PcBelow pre n en.st.pc) ∧
   (∀ co ∈ r.obls, OblBelow pre n co.obl) ∧ NodesBelow pre n r.result.nodes
@@ -1893,6 +2060,85 @@ theorem procStartStore_below (cfg : ExploreCfg) (p : Procedure) (extraNames : Li
       exact storeBelow_update h ((formals_not_sym hfree).2 x hx) (h _ v hv).2
     · exact h
   · exact h
+
+/-- The counter a run of `p` starts with (`procStartStore`) is the number of formals. -/
+theorem procStartStore_counter (cfg : ExploreCfg) (p : Procedure) :
+    (procStartStore cfg p).2 = (procFormals p).length := by
+  letI := symLang cfg
+  have h : ∀ (l : List (CoreIdent × LMonoTy)) (σ0 : IStore Expression) (n0 : Nat),
+      (l.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2 y.1.name), x.2 + 1))
+        (σ0, n0)).2 = n0 + l.length := by
+    intro l
+    induction l with
+    | nil => intro _ _; rfl
+    | cons y ys ih =>
+      intro σ0 n0
+      simp only [List.foldl_cons, List.length_cons]
+      rw [ih]
+      omega
+  have := h (procFormals p) (IStore.ofStore (fun _ => none)) 0
+  unfold procStartStore
+  generalize (procFormals p).foldl _ _ = r at this
+  obtain ⟨σ1, n1⟩ := r
+  simpa using this
+
+/-- What the store a run of `p` starts from (`procStartStore`) binds. Each binding is either a
+    formal, at index `k` of `procFormals p`, bound to the symbol `mkSym cfg.pre k` at its type
+    and name, or an earlier binding of an in-out formal `g` copied to `g`'s `old` name. So a
+    property `I` of bindings holds of every binding when it holds of the formals' symbols and
+    passes from each in-out formal to its `old` name. -/
+theorem procStartStore_inv (cfg : ExploreCfg) (p : Procedure)
+    (I : CoreIdent → Expression.Expr → Prop)
+    (hf : ∀ k xt, (procFormals p)[k]? = some xt → I xt.1 (mkSym cfg.pre k xt.2 xt.1.name))
+    (hold : ∀ g ∈ p.header.inputs.keys, p.header.outputs.keys.contains g = true →
+      ∀ v, I g v → I (CoreIdent.mkOld g.name) v)
+    {x : CoreIdent} {v : Expression.Expr}
+    (h : @IStore.get _ (symLang cfg) _ (procStartStore cfg p).1 x = some v) : I x v := by
+  letI := symLang cfg
+  unfold procStartStore at h
+  have h0 : ∀ (l : List (CoreIdent × LMonoTy)) (σ0 : IStore Expression) (n0 : Nat),
+      (∀ k xt, l[k]? = some xt → I xt.1 (mkSym cfg.pre (n0 + k) xt.2 xt.1.name)) →
+      (∀ y w, σ0.get y = some w → I y w) →
+      ∀ y w, (l.foldl (fun x y => (x.1.update y.1 (mkSym cfg.pre x.2 y.2 y.1.name), x.2 + 1))
+        (σ0, n0)).1.get y = some w → I y w := by
+    intro l
+    induction l with
+    | nil => intro _ _ _ h; exact h
+    | cons xt xs ih =>
+      intro σ0 n0 hl hσ
+      simp only [List.foldl_cons]
+      refine ih _ _ (fun k yt hk => ?_) fun y w hy => ?_
+      · have := hl (k + 1) yt (by simpa using hk)
+        rwa [show n0 + (k + 1) = n0 + 1 + k by omega] at this
+      · rw [IStore.get_update] at hy
+        unfold RStore.update at hy
+        split at hy
+        · subst y
+          cases hy
+          simpa using hl 0 xt rfl
+        · exact hσ y w hy
+  have h1 := h0 (procFormals p) (IStore.ofStore (fun _ => none)) 0
+    (fun k xt hk => by simpa using hf k xt hk) (fun _ _ h => by simp at h)
+  generalize (procFormals p).foldl _ _ = r at h1 h
+  obtain ⟨σ1, n1⟩ := r
+  dsimp only at h1 h
+  refine foldl_inv (fun σ : IStore Expression => ∀ y w, σ.get y = some w → I y w) _ _ _ h1
+    (fun σ g hg hσ => ?_) x v h
+  dsimp only
+  split
+  · rename_i hgo
+    split
+    · rename_i w hw
+      intro y w' hy
+      rw [IStore.get_update] at hy
+      unfold RStore.update at hy
+      split at hy
+      · subst y
+        cases hy
+        exact hold g hg hgo w (hσ g w hw)
+      · exact hσ y w' hy
+    · exact hσ
+  · exact hσ
 
 /-- **The start of a run of a structured procedure is below its counter.** For a procedure `p`
     with a structured body `body`, the configuration a run starts from (the precondition

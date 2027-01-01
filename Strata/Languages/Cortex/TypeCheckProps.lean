@@ -53,6 +53,8 @@ named like a type the checker writes.
   accepts is its input, and the pass trace-overapproximates its input.
 - `annotateIn_rel`: the checker's annotation of an expression is the expression up to the
   annotations of its free variables, as the relation reads both.
+- `TimeFacts.meet_eq`: the time-bind check's meet, which tests membership by hash sets, is the
+  meet by list membership.
 
 ## Key definitions
 
@@ -87,8 +89,11 @@ private theorem cvt_nullary (h : ∀ c ∈ Γ.constrained, c.name ≠ n) :
 
 /-- The name of the constrained type of an array type has the prefix `Array$`. -/
 private theorem array_pfx (e : LMonoTy) : "Array$".isPrefixOf (mangledName (.tcons "Array" [e])) := by
-  have h : mangledName (.tcons "Array" [e]) = "Array$" ++ mangledName e := by
-    simp [mangledName, mangledNames]
+  obtain ⟨r, h⟩ : ∃ r, mangledName (.tcons "Array" [e]) = "Array$" ++ r := by
+    by_cases hc : codedArray "Array" [e]
+    · exact ⟨"$" ++ String.ofList (tyCode (.tcons "Array" [e])),
+        String.toList_inj.1 (by simp [mangledName, hc])⟩
+    · exact ⟨mangledName e, by simp [mangledName, mangledNames, hc]⟩
   rw [h]
   unfold String.isPrefixOf
   rw [String.startsWith_string_iff]
@@ -1543,6 +1548,16 @@ theorem stampedReadsLoc_ident {prog : UnorderedProgram} :
       stampedReads_ident a s, stampedReads_ident i s]
   | .stateAt e t, _ => stampedReads_ident e t
 end
+
+/-- The meet, stated by list membership: the hash sets change its cost, not its result. -/
+theorem TimeFacts.meet_eq (a b : TimeFacts) : a.meet b =
+    { decl := a.decl.filter (· ∈ b.decl),
+      snaps := a.snaps.filterMap fun (l, vs) =>
+        (b.snaps.lookup l).map fun ws => (l, vs.filter (· ∈ ws)) } := by
+  have keep (vs ws : List String) : vs.filter (Std.HashSet.ofList ws).contains =
+      vs.filter (· ∈ ws) :=
+    List.filter_congr fun x _ => by simp [Std.HashSet.contains_ofList]
+  simp [TimeFacts.meet, keep]
 
 end
 

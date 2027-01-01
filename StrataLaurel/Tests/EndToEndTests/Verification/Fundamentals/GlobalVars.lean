@@ -51,6 +51,7 @@ procedure |check|() opaque {
   var x: int := readG();
   check x == 7
 };
+// current cortex-verify: extra L9 error: assertion could not be proved
 #end
 
 /-! ## Conditional writers preserve incoming state on the no-write path.
@@ -168,6 +169,8 @@ procedure wrongClaim() opaque {
   check g == 43
 //^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L11 error: assertion does not hold
+// current cortex-verify: extra L11 error: assertion could not be proved
 #end
 
 /-! ## Assigning a writer's return value to the SAME global it writes. `setAndGet`
@@ -226,6 +229,7 @@ procedure checkShadows() opaque {
   var b: int := withLocal();
   check a == 5 && b == 7
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the parameter 'g', which has the name of a global variable]
 #end
 
 /-! ## A global written inside a while-loop body is threaded through the loop.
@@ -360,6 +364,7 @@ procedure argumentOrder() opaque {
   var observed: int := readAfter(writeAndReturn(5));
   check observed == 10
 };
+// current cortex-verify: extra L18 error: assertion could not be proved
 #end
 
 /-! All explicit arguments retain left-to-right values when a later one mutates
@@ -387,6 +392,7 @@ procedure explicitArgumentOrder() opaque {
   var observed: int := observe(g, writeAndReturn(5));
   check observed == 255
 };
+// current cortex-verify: extra L17 error: assertion could not be proved
 #end
 
 /-! A stale hidden-global capture would incorrectly prove this assertion. -/
@@ -413,6 +419,8 @@ procedure wrongArgumentOrder() opaque {
   check observed == 5
 //^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L17 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion could not be proved
 #end
 
 /-! Constrained globals preserve range contracts through global lowering. -/
@@ -434,6 +442,10 @@ procedure constrainedGlobal() opaque {
   count := -1
 //^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L3 error: postcondition does not hold
+// current cortex-verify: missing L12 error: assertion does not hold
+// current cortex-verify: extra L9 error: assertion could not be proved
+// current cortex-verify: extra L8 error: assertion could not be proved
 #end
 
 
@@ -461,6 +473,10 @@ procedure checkInstanceConstraint(c: ConstrainedCounter) opaque {
   var observed: int := c#read();
   check observed >= 0
 };
+// current cortex-verify: missing L3 error: postcondition does not hold
+// current cortex-verify: missing L11 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion could not be proved
+// current cortex-verify: extra L10 error: assertion does not hold
 #end
 #guard_msgs (drop info) in
 #eval testLaurelVerification <|
@@ -471,6 +487,7 @@ var g: nat := 0
 procedure readG() returns (r: nat) { r := g };
 procedure wrapperInput(g: int) returns (r: nat) { r := readG() };
 procedure callerInput() opaque { var r: nat := wrapperInput(0 - 1) };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the parameter 'g', which has the name of a global variable]
 #end
 
 #guard_msgs (drop info) in
@@ -486,6 +503,7 @@ procedure breakG() opaque {
   g := 0 - 1
 //^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the parameter 'g', which has the name of a global variable]
 #end
 
 /-! ## Lifted instance methods thread file-scope global reads and writes. -/
@@ -511,6 +529,7 @@ procedure checkInstance(c: GlobalCell) opaque {
   var observed: int := c#get();
   check observed == 9
 };
+// current cortex-verify: extra L17 error: assertion could not be proved
 #end
 
 /-! ## Non-mutating arguments remain supported for global-dependent inout calls. -/
@@ -602,6 +621,7 @@ procedure checkHeapArgumentOrder(c: OrderedCell)
   var observed: int := readGlobalAndHeap(c, writeHeap(c));
   check observed == 8
 };
+// current cortex-verify: extra L25 error: assertion could not be proved
 #end
 
 /-! ## A field write through a composite-valued global composes a hidden global
@@ -702,6 +722,7 @@ procedure catchGlobalWrite() opaque {
   };
   check exceptionalGlobal == 5
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'writeThenThrow']
 #end
 
 /-! ## `old(global)` in a `throwsOn` case postcondition. -/
@@ -732,6 +753,7 @@ procedure catchBumpedGlobal() opaque {
   };
   check thrownCount == 8
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'bumpThenThrow']
 #end
 
 /-! ## `old(g)` in a `throwsOn` guard; exhaustiveness fails if `old` is dropped. -/
@@ -754,6 +776,7 @@ procedure throwsWhenStartedAtZero()
   var err: GuardError := new GuardError;
   throw err
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support the contract of procedure 'throwsWhenStartedAtZero']
 #end
 
 /-! ## `old(g)` in a `modifies when` guard; the assert is unprovable if `old`
@@ -783,6 +806,7 @@ procedure observeGuardedFrame() opaque {
   touchGuarded(c);
   check d#value == 7
 };
+// current cortex-verify: extra L20 error: assertion could not be proved
 #end
 
 /-! ## The pre-state guard binds: writing outside its targets fails the frame. -/
@@ -805,6 +829,7 @@ procedure breaksGuardedFrame(c: Cell, d: Cell)
   g := 1;
   d#value := 5
 };
+// current cortex-verify: missing L6 error: modifies clause does not hold
 #end
 
 /-! ## `old` over a composite global's field (heap-`old` path). -/
@@ -912,6 +937,7 @@ procedure readsIt()
 {
   check diagCell#value == diagCell#value
 };
+// current cortex-verify: fails Laurel resolution failed: [the initializer of file-scope global 'diagCell' must be effect-free (no assignments or declarations, no allocation with 'new', no field reads, and no calls to heap-reading or heap-writing procedures)]
 #end
 
 /-! ## An entry procedure may use the heap
@@ -979,6 +1005,7 @@ procedure e()
 {
   check childIsParent
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support an initializer of the global 'childIsParent' that reads the heap, calls a procedure or tests a type]
 #end
 
 #guard_msgs (drop info) in
@@ -1000,6 +1027,7 @@ procedure e2()
   check parentIsChild
 //^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support an initializer of the global 'parentIsChild' that reads the heap, calls a procedure or tests a type]
 #end
 
 /-! ## An `opaque` or generic `datatype` global is reasoned about in Core, not just accepted.
@@ -1087,6 +1115,7 @@ procedure readsV() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 #guard_msgs (drop info) in
@@ -1103,6 +1132,7 @@ procedure readsVWrong() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 /-! The initializer may CALL a polymorphic procedure whose signature mentions a generic composite.
@@ -1123,6 +1153,7 @@ procedure readsWrapped() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 #guard_msgs (drop info) in
@@ -1139,6 +1170,7 @@ procedure readsWrappedWrong() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 /-! A generic instantiation named inside an INITIALIZER is lowered too, not just the global's own
@@ -1187,6 +1219,7 @@ procedure e()
 {
   check quant
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'asNode' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'isNode' that reads the heap, calls a procedure or tests a type, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #guard_msgs (drop info) in
@@ -1211,6 +1244,7 @@ procedure e2()
   check !quant
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a postcondition that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'asNode' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'isNode' that reads the heap, calls a procedure or tests a type, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! The same through a generic ALIAS: `TypeAliasElim` unfolds it before monomorphization. -/
@@ -1229,6 +1263,7 @@ procedure readsV() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 #guard_msgs (drop info) in
@@ -1246,6 +1281,7 @@ procedure readsVWrong() returns (r: int)
 {
   r := g#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support an initializer of the global 'g' that reads the heap, calls a procedure or tests a type, Cortex does not support generic composite types]
 #end
 
 /-! A generic COMPOSITE reaches Core as a type ARGUMENT under a collection head. -/
@@ -1262,6 +1298,7 @@ procedure insertThenContainsBox(b: Box<int>)
 {
   s := setInsert(s, b)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 #guard_msgs (drop info) in
@@ -1277,6 +1314,7 @@ procedure containsBoxWithoutInsert(b: Box<int>)
 {
   check 1 == 1
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## Declared global effects on a BODILESS procedure
@@ -1391,6 +1429,12 @@ procedure assumeCallsOpaqueStaleGlobal() opaque {
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L17 error: assertion does not hold
+// current cortex-verify: missing L23 error: assertion does not hold
+// current cortex-verify: missing L34 error: assertion does not hold
+// current cortex-verify: extra L17 error: assertion could not be proved
+// current cortex-verify: extra L23 error: assertion could not be proved
+// current cortex-verify: extra L34 error: assertion could not be proved
 #end
 
 /-! The same holds for a transparent global writer. -/
@@ -1431,6 +1475,16 @@ procedure assumeCallsTransparentStaleGlobal() opaque {
   check g == 3
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: missing L20 error: assertion does not hold
+// current cortex-verify: missing L31 error: assertion does not hold
+// current cortex-verify: extra L9 error: assertion could not be proved
+// current cortex-verify: extra L10 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L19 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L26 error: assertion could not be proved
+// current cortex-verify: extra L31 error: assertion could not be proved
 #end
 
 /-! A heap writer is a global writer too and follows the same rule. -/
@@ -1509,6 +1563,13 @@ procedure callerSeesAssumeWriteStale() opaque {
   check g == 0
 //^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L14 error: assertion does not hold
+// current cortex-verify: missing L25 error: assertion does not hold
+// current cortex-verify: extra L4 error: assertion could not be proved
+// current cortex-verify: extra L9 error: assertion could not be proved
+// current cortex-verify: extra L14 error: assertion could not be proved
+// current cortex-verify: extra L20 error: assertion could not be proved
+// current cortex-verify: extra L25 error: assertion could not be proved
 #end
 
 #guard_msgs (drop info) in
@@ -1529,4 +1590,8 @@ procedure callerSeesHeapWriteStale(c: Cell) opaque modifies c {
   check c#v == 0
 //^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: missing L13 error: assertion does not hold
+// current cortex-verify: extra L4 error: assertion could not be proved
+// current cortex-verify: extra L8 error: assertion could not be proved
+// current cortex-verify: extra L13 error: assertion could not be proved
 #end

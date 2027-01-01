@@ -15,7 +15,9 @@ Core gives a division or remainder by zero no value. The replay of a counterexam
 model uses (`Core.extendDivZero`), so a failure after such a division is confirmed. It gives an
 integer division by zero the solver model's value when the model gives one
 (`Core.extendModelDivZero`), and the standard model's (Lean's, `x / 0 = 0`) otherwise, so a
-failure after it is confirmed too when it holds at that value. -/
+failure after it is confirmed too when it holds at that value. The programs next to a pruned
+quantified axiom stay `❓ unknown`: the replay cannot show that the model satisfies the axiom, and
+a counterexample is confirmed only by the replay. -/
 
 meta section
 
@@ -152,10 +154,9 @@ procedure R(x: int, y: int, out a: int)
 };
 #end
 
-/-- Checks next to a quantified axiom that precise irrelevant-axiom removal prunes, so each
-    failure goes through the fact recheck, whose lift gives a division by zero no value where the
-    model gives none (`CELInputs.recheckFactory`): `t1` divides by the literal `2`, `t2` and `t3`
-    divide nothing, `t4` divides by a variable. Each fails at `y = 0`. -/
+/-- Checks next to a quantified axiom that precise irrelevant-axiom removal prunes: `t1` divides
+    by the literal `2`, `t2` and `t3` divide nothing, `t4` divides by a variable. Each fails at
+    `y = 0`, and each stays `❓ unknown`, since the replay cannot evaluate the axiom. -/
 private def divNextToPrunedAxiom :=
 #strata
 program Core;
@@ -207,8 +208,8 @@ procedure P(y: int, out s: int) {
 };
 #end
 
-/-- As `divNextToPrunedAxiom`, with `t1`'s division under a quantifier: `t1` stays unconfirmed,
-    and the rechecks of `t2`, `t3` and `t4`, which divide nothing, confirm them. -/
+/-- As `divNextToPrunedAxiom`, with `t1`'s division under a quantifier: all four stay
+    unconfirmed. -/
 private def divUnderBinder :=
 #strata
 program Core;
@@ -223,8 +224,7 @@ procedure P(y: int, z: int) {
 #end
 
 /-- Fourteen nested applications of a function whose body divides by `z`, next to a quantified
-    axiom that precise irrelevant-axiom removal prunes, so the failure goes through the fact
-    recheck. -/
+    axiom that precise irrelevant-axiom removal prunes: the failure stays unconfirmed. -/
 private def nestedDiv :=
 #strata
 program Core;
@@ -237,7 +237,7 @@ procedure P(y: int, z: int) {
 #end
 
 /-- A constant defined by a body that divides by a literal, next to a pruned quantified axiom:
-    the failure goes through the fact recheck and is confirmed. -/
+    the failure stays unconfirmed. -/
 private def divConstant :=
 #strata
 program Core;
@@ -250,7 +250,7 @@ procedure P(y: int) {
 #end
 
 /-- A chain of twelve functions that ends in a division by the literal `2`, next to a pruned
-    quantified axiom: the failure goes through the fact recheck and is confirmed. -/
+    quantified axiom: the failure stays unconfirmed. -/
 private def literalDivChain :=
 #strata
 program Core;
@@ -322,8 +322,7 @@ procedure P(y: int) {
 #end
 
 /-- A chain of twelve functions passing a divisor parameter down to `int.div(a, b)`, called with
-    `b = 2`, next to a pruned quantified axiom: the failure goes through the fact recheck and is
-    confirmed. -/
+    `b = 2`, next to a pruned quantified axiom: the failure stays unconfirmed. -/
 private def paramDivChain :=
 #strata
 program Core;
@@ -347,8 +346,8 @@ procedure P(y: int) {
 #end
 
 /-- An axiom that divides by a constant equal to `0`, next to a pruned quantified axiom: the
-    fact recheck's lift reads no division at all, its query leaves `int.div(5, z())` to the
-    model, and `t` is confirmed. -/
+    lift reads no division at all, and `t` stays unconfirmed, since the replay cannot evaluate
+    the quantified axiom. -/
 private def zeroConstantInAxiom :=
 #strata
 program Core;
@@ -366,9 +365,8 @@ section
 set_option maxRecDepth 100000
 
 /-- More divisions by zero than the verifier probes (`maxProbes`), before a failing check,
-    next to a pruned quantified axiom. The obligation assumes a fact, so its lift runs without
-    Lean's value and stops at an unprobed division: `t` stays unconfirmed. Without the axiom, the
-    lift with the fallback confirms `t`. -/
+    next to a pruned quantified axiom: the replay cannot evaluate the axiom, so `t` stays
+    unconfirmed. Without the axiom, the lift with the fallback confirms `t`. -/
 private def unprobedDivsAxiom :=
 #strata
 program Core;
@@ -730,8 +728,8 @@ Core.VCGenMode.wp: [xBig ❌ fail] probed: true
 #eval probedVerdicts intDivUnreadAxiom
 
 /--
-info: Core.VCGenMode.symbolic: [t1 ❌ fail, t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
-Core.VCGenMode.wp: [t1 ❌ fail, t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
+info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed), t2 ❓ unknown (counterexample not confirmed), t3 ❓ unknown (counterexample not confirmed), t4 ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t1 ❓ unknown (counterexample not confirmed), t2 ❓ unknown (counterexample not confirmed), t3 ❓ unknown (counterexample not confirmed), t4 ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts divNextToPrunedAxiom
@@ -751,57 +749,57 @@ Core.VCGenMode.wp: [t ✅ pass]
 #eval gatingVerdicts divInBody
 
 /--
-info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'ga'), t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
-Core.VCGenMode.wp: [t1 ❓ unknown (counterexample not confirmed), t2 ❌ fail, t3 ❌ fail, t4 ❌ fail]
+info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'ga'), t2 ❓ unknown (counterexample not confirmed), t3 ❓ unknown (counterexample not confirmed), t4 ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t1 ❓ unknown (counterexample not confirmed), t2 ❓ unknown (counterexample not confirmed), t3 ❓ unknown (counterexample not confirmed), t4 ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts divUnderBinder
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts nestedDiv
 
 /--
-info: Core.VCGenMode.symbolic: [t1 ❌ fail]
-Core.VCGenMode.wp: [t1 ❌ fail]
+info: Core.VCGenMode.symbolic: [t1 ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t1 ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts divConstant
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts literalDivChain
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts constantDivChain
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts arithDivChain
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts paramDivChain
 
 /--
-info: Core.VCGenMode.symbolic: [t ❌ fail]
-Core.VCGenMode.wp: [t ❌ fail]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
+Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in
 #eval preciseVerdicts zeroConstantInAxiom
@@ -863,7 +861,7 @@ Core.VCGenMode.wp: [a ✅ pass, $__callElimAssert_r0_4 ❓ unknown (counterexamp
 #eval gatingVerdicts calleePreAfterZeroDivision
 
 /--
-info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed: its replay cannot evaluate the assumption 'ga')]
+info: Core.VCGenMode.symbolic: [t ❓ unknown (counterexample not confirmed)]
 Core.VCGenMode.wp: [t ❓ unknown (counterexample not confirmed)]
 -/
 #guard_msgs in

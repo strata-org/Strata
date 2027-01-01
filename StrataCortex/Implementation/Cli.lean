@@ -259,25 +259,15 @@ def cortexVerifyBinaryCommand : Command where
         match selectLaurelEntry combinedProgram name with
         | .ok (program, _) => pure program
         | .error msg => exitFailure msg
-    let m ← match Cortex.laurelToCortexForCore combinedProgram options.translateOptions (reachableOnly := false) with
-      | .ok (m, ws) => do
-        for w in ws do IO.eprintln s!"warning: {w}"
-        pure m
-      | .error msg => exitFailure msg
-    let coreProgram ← match toCoreProgram m with
-      | .error e => exitFailure s!"Cortex lowering failed: {e}"
-      | .ok c => pure c
-    let verifyOptions : _root_.Core.VerifyOptions :=
-      { options.verifyOptions with vcgen := .symexec .default }
-    let results ← IO.FS.withTempDir fun dir => do
-      match ← (_root_.Core.verify coreProgram dir verifyOptions).toBaseIO with
+    let (warnings, outcome) ← Cortex.verifyLaurel combinedProgram options
+    for w in warnings do IO.eprintln s!"warning: {w}"
+    let results ← match outcome with
       | .ok r => pure r
-      | .error e => exitFailure s!"Core verification failed: {e}"
+      | .error msg => exitFailure msg
     IO.println "VCs:"
     for r in results do
       IO.println s!"{Imperative.MetaData.formatFileRangeD r.obligation.metadata none} [{r.obligation.label}]: {r.formatOutcome}"
-    let phases := Core.coreAbstractedPhases (options := verifyOptions)
-    printDiagnostics (results.mergeSameDisplay.toList.flatMap (toMessages · phases)).toArray
+    printDiagnostics (Cortex.verifyLaurelMessages options results)
 
 def cortexWireInterpretBinaryCommand : Command where
   name := "cortexWireInterpretBinary"
@@ -326,8 +316,11 @@ def cortexWireTypeCheckBinaryCommand : Command where
   name := "cortexWireTypeCheckBinary"
   args := []
   help := "Check a Cortex program in the Cortex wire format, read as Ion from stdin, without \
-           running it or translating it to Core: lower it as the Cortex interpreter does and \
-           type-check the Cortex program. Exit with an error naming the step that rejected it."
+           running it or translating it to Core: clean it up and check it as the Cortex \
+           interpreter does (`checkProgram`: no function over a reference type, writes within \
+           `modifies`, no entry procedure called, a marked `throws` only on a procedure with a \
+           body, and type checking). Exit with an error naming the \
+           step that rejected it."
   callback := fun _ _ => do
     let program ← readWireProgram (← (← IO.getStdin).readBinToEnd)
     match Cortex.typeCheckWire program with

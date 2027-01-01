@@ -66,6 +66,7 @@ procedure remove(b: Bag, v: int) returns (found: bool)
     } else { i := i + 1 }
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -122,4 +123,5 @@ procedure remove(b: Bag, v: int) returns (found: bool)
     } else { i := i + 1 }
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'count' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

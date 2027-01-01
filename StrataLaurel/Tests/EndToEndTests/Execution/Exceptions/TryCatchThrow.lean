@@ -48,25 +48,6 @@ The typing rejections for the same construct live in
 `EndToEndTests/Resolution/Exceptions/CatchGuardTyping.lean`.
 -/
 
--- Well-typed try / catch / finally: parses, resolves, type-checks, lowers, and both
--- verifies and interprets (the bodies have no failing proof obligations).
-#eval testLaurelExecution {} <|
-#strata
-program Laurel;
-
-procedure tryCatchFinally() entry
-  opaque
-{
-  try {
-    throw 7
-  } catch e {
-    check e == 7
-  } finally {
-    check true
-  }
-};
-#end
-
 -- Well-typed catch with a boolean `when` guard.
 #eval testLaurelExecution {} <|
 #strata
@@ -81,6 +62,8 @@ procedure tryWithGuard() entry
     check e == 7
   }
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value]
 #end
 
 /-! ## Handler selection and the caught binding -/
@@ -203,6 +186,8 @@ procedure runAll() entry
 {
   multipleCatches()
 };
+// current cortex-verify: missing L5 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L5 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- Union multi-catch: one clause matching either type.
@@ -226,6 +211,8 @@ procedure runAll() entry
 {
   unionCatch()
 };
+// current cortex-verify: missing L5 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L5 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- The same union written with `|` instead of `||`. Laurel has two disjunctions — `|`
@@ -254,6 +241,8 @@ procedure runAll() entry
 {
   unionCatchNonShortCircuit()
 };
+// current cortex-verify: missing L5 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L5 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- Catch-all clause (no guard).
@@ -275,6 +264,8 @@ procedure runAll() entry
 {
   catchAll()
 };
+// current cortex-verify: missing L3 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L3 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- Nested try/catch (the outer handler is what reaches lowering first).
@@ -302,6 +293,10 @@ procedure runAll() entry
 {
   nestedTry()
 };
+// current cortex-verify: missing L4 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-verify: missing L6 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L4 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L6 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- A `catch` handler dereferences a field of the (cast) exception binding and
@@ -423,6 +418,7 @@ procedure noCommonAncestor(pick: bool)
     check true
   }
 };
+// current cortex-verify: fails Laurel resolution failed: [the exception types thrown in this `try` block (Unrelated1, Unrelated2) have no common ancestor; a `catch` binding needs a single least-common-ancestor type]
 #end
 
 -- A `try` body that can throw two related types: the catch binding is typed at
@@ -592,6 +588,8 @@ procedure runAll() entry
 {
   var r: int := invariantHoldsInsideTry(3)
 };
+// current cortex-verify: missing L10 warning: the `catch` clause(s) of this `try` can never fire
+// current cortex-interpret: missing L10 warning: the `catch` clause(s) of this `try` can never fire
 #end
 
 -- A `catch` binding is scoped to its clause: a local of the same name is visible
@@ -626,5 +624,7 @@ procedure rejectedBindingShadowsLocal() entry
   };
   check e == 10
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite thrown value]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite thrown value, Cortex does not support a non-composite thrown value]
 #end
 

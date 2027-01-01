@@ -20,8 +20,7 @@ public import Strata.DL.Imperative.CFGDominators
 `programToCore` turns an ordered Cortex program into a Core program.
 Each procedure body becomes a Core CFG body (`.cfg`), block for block: labels,
 commands and transfers are kept, so no control flow is rebuilt. Core can
-type-check and print the result. The evaluator behind
-`Core.Program.interpretEntries` accepts only structured bodies, and the verifier
+type-check, print and run (`Core.Program.interpretEntriesEval`) the result. The verifier
 (`Core.verify`) accepts CFG bodies only under `--vcgen symexec`, which cuts each loop at its
 header using the header's `loopInvariant` metadata. A Cortex body's loop invariants become that
 metadata on their header blocks.

@@ -14,6 +14,7 @@ public import Strata.Languages.Core.Analysis.DeductiveVerification
 public import Strata.Transform.LambdaLift
 import all Strata.Languages.Core.PipelinePhase
 import all Strata.Transform.CoreTypeCheck
+import all Strata.Transform.DesugarAsserts
 import all Strata.Languages.Core.Verifier
 import all Strata.Languages.Core.NameSets
 import all Strata.Languages.Core.Program
@@ -38,12 +39,13 @@ open Imperative PassiveVC
 public section
 
 /-- The phases `--vcgen usp/uwp` runs after type checking and before simplification: the
-    erasure of type ascriptions, the procedure filters, CFG loop elimination, call elimination,
-    the termination check, precondition elimination, the rewrite of checked sequence
-    operations, the loop invariant and measure assertions, loop elimination, opaque type
-    parameters and function monomorphization. -/
+    desugaring of `assert`s, the erasure of type ascriptions, the procedure filters, CFG loop
+    elimination, call elimination, the termination check, precondition elimination, the rewrite
+    of checked sequence operations, the loop invariant and measure assertions, loop
+    elimination, opaque type parameters and function monomorphization. -/
 @[expose] def passiveVCMidPhases (options : VerifyOptions) : List PipelinePhase :=
-  eraseAscriptionsPipelinePhase :: (procedureFilterPhases options).1 ++
+  desugarAssertsPipelinePhase :: eraseAscriptionsPipelinePhase ::
+    (procedureFilterPhases options).1 ++
     [cfgLoopElimPipelinePhase, callElimPipelinePhase, termCheckPipelinePhase,
      precondElimPipelinePhase options.effectiveContractWF, seqTotalizePipelinePhase] ++
     (procedureFilterPhases options).2 ++
@@ -131,6 +133,28 @@ private theorem eraseAscriptions_keeps_bracketPre :
   obtain ⟨rfl, rfl⟩ := h'
   exact ⟨g, rfl, labels_mapCmdsGuards _ _ _⟩
 
+/-- **Desugaring `assert`s keeps `BracketPre`**: it rewrites the commands of bodies only, keeping
+    every header, every contract and every block label. -/
+private theorem desugarAsserts_keeps_bracketPre :
+    PhaseKeeps desugarAssertsPipelinePhase (EveryProc BracketPre) := by
+  intro prog out ⟨s, s', b, h⟩ hP
+  simp only [desugarAssertsPipelinePhase, desugarAssertsTransform] at h
+  split at h
+  · cases (Transform.ok_pair_inj h).1; exact hP
+  cases (Transform.ok_pair_inj h).1
+  intro q md hq
+  simp only [Program.desugarAsserts, List.mem_map] at hq
+  obtain ⟨d, hd, hdq⟩ := hq
+  rcases d with _ | _ | _ | _ | ⟨p, md'⟩ | _ | _ <;> simp only [reduceCtorEq] at hdq
+  cases hdq
+  refine bracketPre_of_specMap (p := p) (m := id) (fun _ => ⟨rfl, rfl, rfl⟩) rfl
+    (List.map_id _).symm (List.map_id _).symm ?_ (hP p _ hd)
+  intro g' o' h'
+  rcases hb : p.body with ⟨ss, o⟩ | ⟨g, o⟩ | _ <;>
+    simp only [hb, Body.desugarAsserts, Body.cfg.injEq, reduceCtorEq] at h'
+  obtain ⟨rfl, rfl⟩ := h'
+  exact ⟨g, rfl, by simp [CFG.labels, List.map_map, Function.comp_def]⟩
+
 /-- The phases of `passiveVCMidPhases` keep `BracketPre` of every procedure. -/
 theorem passiveVCMidPhases_keeps (options : VerifyOptions) :
     ∀ φ ∈ passiveVCMidPhases options, PhaseKeeps φ (EveryProc BracketPre) := by
@@ -142,7 +166,9 @@ theorem passiveVCMidPhases_keeps (options : VerifyOptions) :
   intro φ hφ
   simp only [passiveVCMidPhases, List.mem_append, List.mem_cons, List.not_mem_nil,
     or_false] at hφ
-  rcases hφ with (((rfl | hφ) | rfl | rfl | rfl | rfl | rfl) | hφ) | rfl | rfl | rfl | rfl
+  rcases hφ with ((((rfl | rfl | hφ) | rfl | rfl | rfl | rfl | rfl) | hφ) | rfl | rfl | rfl |
+    rfl)
+  · exact desugarAsserts_keeps_bracketPre
   · exact eraseAscriptions_keeps_bracketPre
   · exact hf φ (List.mem_append_left _ hφ)
   · exact cfgLoopElim_keeps_bracketPre

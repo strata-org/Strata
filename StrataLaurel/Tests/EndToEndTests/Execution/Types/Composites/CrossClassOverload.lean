@@ -84,6 +84,7 @@ procedure c2(s: SubZ, b: BB3)
 //                    ^ error: expected 'Str3', got 'BB3'
   check v == 0
 };
+// current cortex-verify: fails Laurel resolution failed: [expected 'Str3', got 'BB3']
 #end
 
 /-! C3: CONTROL -- the same shape with the overloads' owners swapped, so the nearest

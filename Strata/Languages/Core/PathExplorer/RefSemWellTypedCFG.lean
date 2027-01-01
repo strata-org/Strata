@@ -562,7 +562,10 @@ private theorem runTyCFG_entry {C : LContext CoreLParams} {P : Program} {q : Pro
     contract is typed (`ProcSpecTyped`), `verifyCFG q g` meets `CFGPre`, the formals meet
     `ProcFormalsOK`, the run's symbols avoid `q`'s names (`ProcNamesFree`), and the wrapped
     CFG's expressions have ground annotations and operators at instances of the factory's
-    functions. -/
+    functions. For the merge policy `never` only, it is the link of a CFG procedure under the
+    type checker's per-block scopes; `cfg_proc_failure_matched_anyPolicy`
+    (`PathExplorer/RefSimMergeCoverCFG`) covers every merge policy, for a procedure the type
+    checker accepts over global scopes that bind nothing. -/
 theorem cfg_proc_failure_matched {σ : Type} (cfg : ExploreCfg) (maxSteps runFuel : Nat)
     (M : ModeledFactory CoreLParams) (q : Procedure) (cl : ExplorerClient σ)
     (start? : Option σ) (extraNames : List String) (tag : String) {g : Core.DetCFG} {o : Bool}

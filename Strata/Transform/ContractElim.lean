@@ -13,15 +13,15 @@ Contract elimination moves every procedure contract into code, keeping the progr
 and its call structure. A procedure `P` with a contract becomes two procedures without one:
 
 * `P` itself, which keeps its name and header, so every call to it is unchanged. Its body runs a
-  call to `P` as the call semantics does (`Imperative.Calls.preconditionEvents`): it checks
-  each non-free precondition and assumes every precondition, calls the implementation, then
-  assumes every postcondition. An `old x` in a postcondition reads the entry value of the
+  call to `P` as the call semantics does (`Imperative.Calls.preconditionEvents`): it asserts
+  each non-free precondition, which checks it and then assumes it, assumes each free one, calls
+  the implementation, then assumes every postcondition. An `old x` in a postcondition reads the entry value of the
   in-out parameter `x`, which `P`'s own call frame binds.
 * The *implementation* `implName pfx P`, with `P`'s header under a fresh name. A body runs as a
   block labeled `""`, so `exit ""` returns from it; the implementation assumes every
   precondition, runs `P`'s body as the block `bodyLabel pfx P`, in which every return is an
-  exit of the block (`Block.retarget`), then checks the postconditions as the call semantics
-  does (`Imperative.Calls.postconditionEvents`): each non-free one checked, every one assumed.
+  exit of the block (`Block.retarget`), then asserts each non-free postcondition and assumes
+  each free one, as the call semantics does (`Imperative.Calls.postconditionEvents`).
   The implementation of a procedure with no body has no body either, and that of an opaque
   procedure is opaque.
 
@@ -74,11 +74,12 @@ def implName (pfx n : String) : String := s!"{pfx}_{n}"
 def bodyLabel (pfx n : String) : String := s!"{pfx}_body_{n}"
 
 /-- Each clause of `checks` as the call semantics emits it (`Calls.assertThenAssumeEvents`): a
-    non-free clause checked, then every clause assumed. -/
+    non-free clause is asserted, which checks it and then assumes it, and a free clause is
+    assumed. -/
 def checkCmds (checks : ListMap String Procedure.Check) : List Command :=
-  checks.toList.flatMap fun (label, check) =>
-    (if check.attr = .Default then [.cmd (.check label check.expr check.md)] else []) ++
-      [.cmd (.assume label check.expr check.md)]
+  checks.toList.map fun (label, check) =>
+    if check.attr = .Default then .cmd (.assert label check.expr check.md)
+    else .cmd (.assume label check.expr check.md)
 
 /-- An assumption of each clause of `checks`, free or not (`Check.assumes`). -/
 abbrev assumeCmds (checks : ListMap String Procedure.Check) : List Command :=

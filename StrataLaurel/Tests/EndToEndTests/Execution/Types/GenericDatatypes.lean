@@ -51,6 +51,7 @@ procedure testRecursive() entry opaque {
   check Lst..head(t) == 2;
   check Lst..isNil(Lst..tail(t))
 };
+// current cortex-interpret: fails 'testSelectorReadAtTwoInstantiations': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## The reconstructed payload is really observed
@@ -67,6 +68,7 @@ procedure caller() entry opaque {
   check Bx..v(bi) == 6
 //^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-interpret: fails 'caller': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## Two type parameters, each payload read back at its own type
@@ -89,6 +91,7 @@ procedure twoTypeParams() entry opaque {
   check Pr..a(q) == false;
   check Pr..b(q) == 9
 };
+// current cortex-interpret: fails 'twoTypeParams': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## The two-parameter payloads are really observed
@@ -107,6 +110,7 @@ procedure twoTypeParamsWrong() entry opaque {
   check Pr..a(p) == 8
 //^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-interpret: fails 'twoTypeParamsWrong': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 /-! ## Nested generic instantiation
@@ -124,6 +128,7 @@ procedure testNested() entry opaque {
   var nested: Bx<Bx<int>> := MkBx(MkBx(42));
   check Bx..v(Bx..v(nested)) == 42
 };
+// current cortex-interpret: fails 'testNested': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 
 #eval testLaurelExecution {} <|
@@ -136,5 +141,6 @@ procedure testNestedWrong() entry opaque {
   check Bx..v(Bx..v(nested)) == 43
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-interpret: fails 'testNestedWrong': the nondeterministic-choice oracle was exhausted (diagnostics: [])
 #end
 

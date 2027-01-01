@@ -36,6 +36,8 @@ procedure foo() opaque {
   var y: x := 2
 //       ^ error: 'x' resolves to variable, but expected
 };
+// current cortex-resolve: missing L4 error: 'x' resolves to variable, but expected
+// current cortex-resolve: extra L4 strata-bug: cannot translate Unknown type to Core
 #end
 
 /-! ## Negative smoke test: a verifier-level diagnostic. -/

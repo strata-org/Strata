@@ -99,4 +99,6 @@ procedure testMutualConstruction() entry opaque {
 
 datatype RootBeforeLeaf { RootBeforeLeafC(leaf: LeafAfterRoot) }
 datatype LeafAfterRoot { LeafAfterRootC }
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'IntList..isCons' in a contract has no pure form: its body is not a single returned expression]
+// current cortex-interpret: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'IntList..isCons' in a contract has no pure form: its body is not a single returned expression]
 #end

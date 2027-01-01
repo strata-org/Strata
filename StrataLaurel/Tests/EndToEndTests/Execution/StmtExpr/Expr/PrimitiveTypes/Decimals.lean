@@ -77,4 +77,5 @@ procedure runAll() entry
   testDecimalComparisons();
   testDecimalAssertFails()
 };
+// current cortex-interpret: fails 'runAll': an expression did not evaluate (diagnostics: [the interpreter fails here: an expression did not evaluate])
 #end

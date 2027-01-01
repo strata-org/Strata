@@ -43,6 +43,7 @@ procedure wrongThrows()
   throw e
 //^^^^^^^ error: procedure 'wrongThrows' may throw 'ParseError', which is not a subtype of its declared `throws` type 'ArithError'
 };
+// current cortex-verify: fails Laurel resolution failed: [procedure 'wrongThrows' may throw 'ParseError', which is not a subtype of its declared `throws` type 'ArithError']
 #end
 
 -- A generic callee throws at the instantiation its call records, so `g(c)` throws a `Cell`,
@@ -57,6 +58,10 @@ procedure genericCallee(c: Cell) returns (r: int) throws (e: Err) opaque {
   r := g(c)
 //     ^^^^ error: 'genericCallee' may throw 'Cell', which is not a subtype
 };
+// current cortex-resolve: missing L6 error: 'genericCallee' may throw 'Cell', which is not a subtype
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a non-composite thrown value
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a non-composite throws type
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'g'
 #end
 
 -- A method's own type parameter that only the expected type determines is read at the call's
@@ -73,6 +78,8 @@ procedure expectedTypeOnlyMethod(pl: Plain) returns (r: int) throws (e: Cell) op
   c := pl#mk();
   r := 0
 };
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support a non-composite throws type
+// current cortex-resolve: extra L4 not-yet-implemented: Cortex does not support the contract of procedure 'mk'
 #end
 
 -- No static error for a propagated call: `callsThrower` invokes a throwing
@@ -98,6 +105,8 @@ procedure callsThrower()
   r := thrower()
 //     ^^^^^^^^^ error: call does not throw an uncaught 'Exception' does not hold
 };
+// current cortex-verify: missing L15 error: call does not throw an uncaught 'Exception' does not hold
+// current cortex-verify: extra L15 error: call does not throw an uncaught 'Exception' could not be proved
 #end
 
 -- Allowed: the declared `throws` type is a supertype of what is thrown, so the
@@ -151,4 +160,5 @@ procedure holeBranch(b: bool, x: Err)
 {
   throw (if b then <?> else x)
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [cannot translate Unknown type to Core, cannot translate Unknown type to Core]
 #end

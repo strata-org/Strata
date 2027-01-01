@@ -36,6 +36,7 @@ procedure factoryContract()
   var b: bool := arb(true, 0)
 //               ^^^^^^^^^^^^ error: precondition does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 -- Only the clauses mention `Q`; it occurs in no input or output, so it
@@ -47,6 +48,7 @@ procedure clausesOnly<Q>(b: int) returns (r: int)
   requires forall(x: Q) => x == x
   opaque
   ensures forall(x: Q) => x == x;
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression forall x : Q :: x == x has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end
 
 -- `E` occurs only in the thrown type, so it stays a type parameter, and the
@@ -59,6 +61,7 @@ procedure thrower<E>(x: int) returns (r: int)
   opaque
   ensures r == x + 1
 { r := x + 1 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a non-composite throws type]
 #end
 
 -- The body and the clauses use the same type for `Q`.
@@ -74,4 +77,5 @@ procedure bodyUses<Q>(b: int) returns (r: int)
   check q == q;
   r := b
 };
+// current cortex-verify: fails Cortex lowering failed: GroundAnnots: the expression exists x : Q :: x == x has an operator or binder without a type annotation or annotated with a type that has a type variable
 #end

@@ -172,14 +172,24 @@ private theorem oracleCmdEngE_followsG {F : P.Factory} {R : ChoiceRecord P} {Q :
       hMono hd h nofun st hst
   obtain ⟨he, ⟨-, rfl⟩ | ⟨_, _, _, _, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩⟩ := h
   all_goals first | cases he | exact absurd (EvalCmdEngE.set_evs_nil he) (by simp)
-  all_goals
-    obtain ⟨s, h1⟩ := (by first
-      | exact hemit (.assert ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
-      | exact hemit (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
-      | exact hemit (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
-      | exact hemit (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _)))
-    exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
-      hf.emit _ _ _ _ _ h1 hst, traceExt_single (obs.emit_trace _ _ _ _ _ h1)⟩
+  all_goals first
+    | obtain ⟨s1, h1⟩ :=
+        hemit (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
+      obtain ⟨s2, h2⟩ := hemit (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) s1 ⟨rfl, hd⟩
+        (hq _ (.tail _ (.head _)))
+      exact ⟨0, σ, s2, rfl, hd, fun _ _ => by
+          simp [*, stepBaseCmdStore, Cmd.rEmittedEvents, List.forM_cons, InterpObs.run_bind],
+        hf.emit _ _ _ _ _ h2 (hf.emit _ _ _ _ _ h1 hst),
+        (traceExt_single (obs.emit_trace _ _ _ _ _ h1)).append
+          (traceExt_single (obs.emit_trace _ _ _ _ _ h2))⟩
+    | obtain ⟨s, h1⟩ := (by first
+        | exact hemit (.check ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩ (hq _ (.head _))
+        | exact hemit (.assume ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩
+            (hq _ (.head _))
+        | exact hemit (.cover ⟨InterpLang.rfactory F, σ.get, _, _, _⟩) st ⟨rfl, hd⟩
+            (hq _ (.head _)))
+      exact ⟨0, σ, s, rfl, hd, fun _ _ => by simp [*, stepBaseCmdStore, Cmd.rEmittedEvents],
+        hf.emit _ _ _ _ _ h1 hst, traceExt_single (obs.emit_trace _ _ _ _ _ h1)⟩
 
 omit [HasFvars P] in
 /-- A base command of an oracle-reading run, from a denoting environment `ρ`, is performed by one
@@ -300,7 +310,8 @@ private theorem stepCmd_call_completeG
   · obtain ⟨i, rfl⟩ : ∃ k, i = k + 1 := ⟨i - 1, by omega⟩
     obtain ⟨j, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
     rw [stepCmd, stepCmdWith]
-    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, hπ₀, hinst, hno,
+    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, core_protocol,
+      hπ₀, hinst, hno,
       CallMode.runsContract, -Body.isOpaque, hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, hrun i j, e3, hms, hold, hwb, ReadValuesLength hrd, hbind.1,
       -List.forM_eq_forM]
@@ -388,7 +399,8 @@ private theorem stepCmd_abstractCall_completeG
   · obtain ⟨i, rfl⟩ : ∃ k, i = k + 1 := ⟨i - 1, by omega⟩
     obtain ⟨j, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
     rw [stepCmd, stepCmdWith]
-    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, hπ₀, hinst, hab,
+    simp (disch := omega) [CmdExt.view, dispatchCall, callBody, core_protocol,
+      hπ₀, hinst, hab,
       CallMode.runsContract, -Body.isOpaque,
       hf, hev, hro, hlin, hlout, hri.length_eq,
       hrorel.length_eq, e1, runAbstractCallee, hhv j, e3, hms, hold, hwb, ReadValuesLength hrd,
@@ -949,7 +961,8 @@ private theorem gBridge_stepCmd (π : String → Option (Procedure P (CmdExt P) 
     (`label` and `md`) and its recorded condition evaluates, under the reference evaluator, to the
     Boolean value witnessing the obligation: `ffVal` (a failing assertion) for an `.assert` or a
     `.check`, `ttVal` (a reached cover) for a `.cover`; and the engine evaluates the condition to
-    the corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
+    the
+    corresponding literal up to metadata (`InterpLang.eqModuloMeta`), `HasBool.ff` respectively
     `HasBool.tt` (`EngEval`). -/
 @[expose] def assertFailureE (target : AssertId P) : Event P → Prop
   | .assert a | .check a => target.label = a.label ∧ target.md = a.metadata ∧

@@ -27,6 +27,7 @@ procedure inPrecondition(c: bool, b: Box<int>) requires (if c then mkBox() else 
 procedure inLastStatement(c: bool, b: Box<int>) opaque modifies * {
   var y := (if c then mkBox() else b)#v
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support a call of procedure 'mkBox' in a contract has no pure form: its body is not a single returned expression, Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites, generic type application reached Core translation (not monomorphized): unsupported generic type, or a type position missing from MonomorphizeComposites]
 #end
 
 /-! ## A call writes what it solves into its arguments
@@ -43,6 +44,7 @@ procedure idp<T>(x: T) returns (r: T) opaque;
 procedure wrap<T>(x: T) returns (r: Opt<T>) opaque;
 procedure same<T>(a: T, b: T) returns (r: bool) opaque;
 procedure p() opaque { var b := same(wrap(wrap(idp(mk()))), Som(Som(1))) };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A destructor's receiver solves a generic call there
@@ -56,6 +58,7 @@ program Laurel;
 composite Cat { }
 procedure mk<T>() returns (r: T) opaque;
 procedure p(ct: Cat) opaque { var b := ct == mk(); var c := mk() == ct };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## A destructor's receiver is solved whatever a pass makes of it
@@ -81,6 +84,7 @@ procedure comparedThroughAnIf(c: bool, ct: Cat) opaque {
   check ct == (if c then ct else mk())
 //^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: assertion does not hold
 };
+// current cortex-verify: fails Cortex lowering failed: CheckerInputs: a variable is declared at a type with a type variable
 #end
 
 /-! ## An ambiguous diamond is reported at the call
@@ -99,6 +103,7 @@ procedure p(d: D) opaque {
   getV(d)
 //     ^ error: ambiguous type argument for inherited method: 'D' reaches 'Base' at both 'Base<int>' and 'Base<bool>', so the type argument cannot be determined. Upcast the receiver to the intended one (e.g. `var b: Base<int> := …`) to disambiguate.
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support generic composite types, Cortex does not support generic composite types, Cortex does not support generic composite types]
 #end
 
 /-! ## An unsolved type argument is reported, not lowered
@@ -112,4 +117,5 @@ program Laurel;
 procedure g<T>(x: T) returns (r: T) throws (e: T) opaque;
 procedure p() opaque { try { var y: int := g(<?>) } catch c { check true } };
 //                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ error: the `catch` binding of this `try` cannot be typed: the body throws a value of unknown type
+// current cortex-verify: fails Laurel resolution failed: [the `catch` binding of this `try` cannot be typed: the body throws a value of unknown type]
 #end

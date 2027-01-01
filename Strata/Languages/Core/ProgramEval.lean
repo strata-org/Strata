@@ -8,6 +8,7 @@ public import Strata.Pipeline.Messages
 
 public import Strata.Languages.Core.Env
 public import Strata.Util.Statistics
+public import Strata.Languages.Core.CallEvalM
 import Strata.Languages.Core.ProcedureEval
 import Strata.Languages.Core.StatementEval
 import Strata.DL.Lambda.LExprWF
@@ -182,6 +183,15 @@ def run (prog : Program) (moreFns : Lambda.Factory CoreLParams := Lambda.Factory
   let E: Env := { Env.init with exprEnv := σ, program := prog }
   prog.decls.foldlM (fun E d => Decl.run d E) E
 
+/-- `runEntry` from the `EvalPrep` `P` of `Statement.Command.callOpts mode E` and of `E`
+    (`Statement.Command.runCallIn`), so that a caller that runs several entries from `E` builds it
+    once. -/
+def runEntryIn (P : EvalPrep) (E : Env) (proc : Procedure) (fuel : Nat) : Env :=
+  let outputNames := proc.header.outputs.keys.map (·.name)
+  let (lhs, exprEnv) := Env.genVars outputNames E.exprEnv
+  let E := { E with exprEnv }
+  Statement.Command.runCallIn P lhs proc.header.name.name [] fuel E
+
 /--
 Run a single procedure as an entry point in the concrete interpreter.
 
@@ -200,10 +210,7 @@ which is the verifier's target selector (`.main | .roots | .all`) used to
 decide which procedures the SMT verifier targets.
 -/
 def runEntry (mode : Imperative.CallMode) (E : Env) (proc : Procedure) (fuel : Nat) : Env :=
-  let outputNames := proc.header.outputs.keys.map (·.name)
-  let (lhs, exprEnv) := Env.genVars outputNames E.exprEnv
-  let E := { E with exprEnv }
-  Statement.Command.runCall mode lhs proc.header.name.name [] fuel E
+  runEntryIn (EvalPrep.of (Statement.Command.callOpts mode E) E) E proc fuel
 
 /-- Mark every bodied, non-recursive function in the program `inline`, so the
     concrete interpreter unfolds it at every call. Verification keeps these
@@ -370,10 +377,12 @@ cannot drift on the evaluator configuration below.
 
 Two `Env` flags define what "interpret" means here:
 
-* `collectAllAssertFailures` — an assertion failure records itself and execution
-  continues, so one run reports every independent violation instead of halting
-  on the first. Assertions don't mutate the store, so the rest of the procedure
-  still executes faithfully.
+* `collectAllAssertFailures` — an assertion failure records itself. Execution
+  continues after a failed check-only assertion (`.check`), so one run reports
+  every such violation. A failed `.assert` ends the run: its condition is assumed
+  after it is checked, so the run is cut as a false `assume` would cut it. The
+  `AssertFail` error that ends it is not one of the outcome's `errors`, since the
+  failure is already among the diagnostics or the unmapped failures.
 * `ignoreAssumes` — `assume`s are no-ops, matching Laurel's language-level
   semantics: an assume constrains the verifier's symbolic state but has no
   runtime effect. Callers reach here having translated with
@@ -397,11 +406,12 @@ def interpretEntries (mode : Imperative.CallMode) (prog : Program) (entries : Li
   let mut seen : Std.HashSet Strata.Message := {}
   let mut unmapped : Array (String × String) := #[]
   let mut errors : Array (String × Imperative.EvalError Core.Expression) := #[]
+  let P := EvalPrep.of (Statement.Command.callOpts mode E) E
   for p in entries do
     let procName := p.header.name.name
     -- Each entry runs from the same freshly-initialized environment, so entries
     -- neither observe nor clobber each other's state.
-    let resultEnv := runEntry mode E p fuel
+    let resultEnv := runEntryIn P E p fuel
     for (label, _e, md) in resultEnv.assertFailures.reverse do
       match Imperative.getFileRange md with
       | some fr =>
@@ -411,8 +421,15 @@ def interpretEntries (mode : Imperative.CallMode) (prog : Program) (entries : Li
           diagnostics := diagnostics.push dm
           seen := seen.insert dm
       | none => unmapped := unmapped.push (procName, label)
+    -- An `AssertFail` error is a failed `.assert` ending the run. It is not an error when that
+    -- failure was recorded above, as a diagnostic or an unmapped failure: same label and metadata.
     if let some e := resultEnv.error then
-      errors := errors.push (procName, e)
+      let recorded := match e with
+        | .AssertFail l _ md =>
+            resultEnv.assertFailures.any fun (l', _, md') => l' == l && md' == md
+        | _ => false
+      unless recorded do
+        errors := errors.push (procName, e)
   return { diagnostics, unmapped, errors }
 
 end -- public section

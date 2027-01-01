@@ -228,10 +228,11 @@ inductive EvalCmdEngE (R : ChoiceRecord P) :
       (InterpLang.ops (P := P)).sameType (InterpLang.rfactory f) ro r = true) →
     WellFormedSemanticEvalVar (P := P) f →
     EvalCmdEngE R f σ (.set (P.ofIdent x) .nondet md) (SemanticStore.update σ x v) []
-  /-- Emit the captured assertion condition. -/
+  /-- Emit the captured assertion condition as a check, then as an assumption. -/
   | eval_assert :
     EvalCmdEngE R f σ (.assert label e md) σ
-      [.assert { factory := f, store := σ, label := label, expr := e, metadata := md }]
+      [.check { factory := f, store := σ, label := label, expr := e, metadata := md },
+       .assume { factory := f, store := σ, label := label, expr := e, metadata := md }]
   /-- Emit the captured check-only assertion condition. -/
   | eval_check :
     EvalCmdEngE R f σ (.check label e md) σ

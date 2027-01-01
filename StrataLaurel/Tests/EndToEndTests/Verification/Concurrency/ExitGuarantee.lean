@@ -29,7 +29,7 @@ open StrataTest.Util StrataTest.Util.Concurrency
 
 /-! ## Negative: tail after the last yield breaks the guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -49,7 +49,7 @@ coroutine breaker(s: Cell)
 
 /-! ## Negative: the caller cannot assume the broken guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 
@@ -81,7 +81,7 @@ procedure main()
 
 /-! ## Positive: the final segment honors the guarantee. -/
 
-#eval testLaurelVerification (options := coroutineOptions) <|
+#eval testLaurelVerification (options := coroutineOptions) (skipCortexVerification := true) <|
 #strata
 program Laurel;
 

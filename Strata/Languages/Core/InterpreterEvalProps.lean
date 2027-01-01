@@ -19,8 +19,11 @@ Key theorems:
 * `evalM_run_read_bind`, `evalM_run_pure`, `evalM_run_throwH`, `evalM_run_throw`,
   `evalM_run_modify_throwH`: `read`, `pure`, `throw` and `modify`-then-`throw` under the run
   projection.
-* `EvalOpts.legacy_fuel`, `EvalOpts.legacy_assertPolicy`, `EvalOpts.legacy_assumePolicy`: the
-  fields of the `EvalOpts.legacy` options. -/
+* `EvalOpts.ofFuel_fuel`, `EvalOpts.ofFuel_assertPolicy`, `EvalOpts.ofFuel_assumePolicy`: the
+  fields of the `EvalOpts.ofFuel` options (also under the names `EvalOpts.legacy_fuel`,
+  `EvalOpts.legacy_assertPolicy` and `EvalOpts.legacy_assumePolicy`).
+* `runCoreEvalOn_evalFactory`: `runCoreEvalOn` at `evalFactory G o.axiomOps` is
+  `runCoreEvalWith` at `G`. -/
 
 namespace Core
 
@@ -37,21 +40,28 @@ theorem evalM_run_read_bind {α : Type} (f : EvalOpts → EvalM α) (opts : Eval
     ReaderT.read]
   rfl
 
-/-- `EvalM.emit` on an `assume`: `.ignore` records and continues; `.enforce` evaluates the
-    condition and stops unless it is the true literal up to metadata. -/
+/-- `EvalM.emit` on an `assume`: `.ignore` records and continues, unless the assertion policy is
+    `.collect` and the assume assumes the condition of the check the run just failed
+    (`EvalState.assumesFailedCheck`); `.enforce`, and `.ignore` in that case, evaluate the
+    condition and stop unless it is the true literal up to metadata. -/
 theorem evalM_emit_assume (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
     (InterpEffects.emit (m := EvalM) (.assume arg))
       = (do let opts ← (read : EvalM EvalOpts)
-            match opts.assumePolicy with
-            | .ignore =>
+            let st ← (get : EvalM EvalState)
+            let enforce := match opts.assumePolicy with
+              | .ignore => opts.assertPolicy == .collect && st.assumesFailedCheck arg
+              | .enforce => true
+            if !enforce then
               modify (fun st => { st with traceRev := (REvent.assume arg) :: st.traceRev })
-            | .enforce =>
+            else
               match evalBounded opts.fuel arg.factory arg.store arg.expr with
               | some v =>
                 match InterpLang.boolLit? (P := Expression) v with
                 | some true =>
                   modify (fun st => { st with traceRev := (REvent.assume arg) :: st.traceRev })
-                | some false =>
+                | some false => do
+                  if st.assumesFailedCheck arg then
+                    modify (fun st => { st with stoppedAtFailedCheck := true })
                   throw (StopReason.assumptionFalseUnderReplay arg.label)
                 | none =>
                   throwThe EvalHalt (EvalHalt.assumeDidNotReduceToBool arg.label)
@@ -95,7 +105,7 @@ theorem evalM_run_modify_throwH {α : Type} (g : EvalState → EvalState) (h : E
   rfl
 
 /-- `EvalM.emit` on an `assert`: evaluate the condition; false records and halts or collects,
-    true records, anything else is stuck. -/
+    true records, anything else halts with `assertDidNotReduceToBool`. -/
 theorem evalM_emit_assert (arg : REventArg Expression (Lambda.Factory CoreLParams)) :
     (InterpEffects.emit (m := EvalM) (.assert arg))
       = (do let opts ← (read : EvalM EvalOpts)
@@ -114,10 +124,26 @@ theorem evalM_emit_assert (arg : REventArg Expression (Lambda.Factory CoreLParam
                         assertFailures := (arg.label, v, arg.metadata) :: st.assertFailures })
               | some true =>
                 modify (fun st => { st with traceRev := REvent.assert arg :: st.traceRev })
-              | none => throw StopReason.expressionWasNotBoolean
-            | none => throw StopReason.expressionDidNotEvaluate) := rfl
+              | none =>
+                throwThe EvalHalt
+                  (.assertDidNotReduceToBool arg.label .expressionWasNotBoolean)
+            | none =>
+              throwThe EvalHalt
+                (.assertDidNotReduceToBool arg.label .expressionDidNotEvaluate))
+      := rfl
 
-/-! ## The `EvalOpts.legacy` options -/
+/-! ## The `EvalOpts.ofFuel` options -/
+
+/-- `EvalOpts.ofFuel n` has fuel `n`. -/
+@[simp] theorem EvalOpts.ofFuel_fuel (n : Nat) : (EvalOpts.ofFuel n).fuel = n := rfl
+
+/-- `EvalOpts.ofFuel` halts on a false assertion. -/
+@[simp] theorem EvalOpts.ofFuel_assertPolicy (n : Nat) :
+    (EvalOpts.ofFuel n).assertPolicy = .halt := rfl
+
+/-- `EvalOpts.ofFuel` ignores assumes. -/
+@[simp] theorem EvalOpts.ofFuel_assumePolicy (n : Nat) :
+    (EvalOpts.ofFuel n).assumePolicy = .ignore := rfl
 
 /-- `EvalOpts.legacy n` has fuel `n`. -/
 @[simp] theorem EvalOpts.legacy_fuel (n : Nat) : (EvalOpts.legacy n).fuel = n := rfl
@@ -129,6 +155,15 @@ theorem evalM_emit_assert (arg : REventArg Expression (Lambda.Factory CoreLParam
 /-- `EvalOpts.legacy` ignores assumes. -/
 @[simp] theorem EvalOpts.legacy_assumePolicy (n : Nat) :
     (EvalOpts.legacy n).assumePolicy = .ignore := rfl
+
+/-- `runCoreEvalOn` at `evalFactory G o.axiomOps` is `runCoreEvalWith` from the statements `ss`
+    and the store `σ` at the factory `G`, for every `G`: both run the same configuration. -/
+theorem runCoreEvalOn_evalFactory (π : String → Option Procedure) (o : EvalOpts) (fuel : Nat)
+    (ss : List Statement) (σ : Expression.Ident → Option Expression.Expr)
+    (G : Lambda.Factory CoreLParams) :
+    runCoreEvalOn π o fuel ss σ (evalFactory G o.axiomOps) =
+      runCoreEvalWith π o fuel (.stmts ss (IEnv.ofStore σ G)) := by
+  rfl
 
 end
 end Core

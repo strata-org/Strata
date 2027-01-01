@@ -84,7 +84,7 @@ private theorem stepCmd_countFree (env : Env Theories) (fs : Facts) (x : Command
     CountFree (stepCmd env fs x) := by
   unfold stepCmd
   split
-  · exact .bind' (replaceGoal_countFree env fs _) fun _ => .pure' _
+  · exact .pure' _
   · exact .bind' (replaceGoal_countFree env fs _) fun _ => .pure' _
   · exact .pure' _
   · exact .bind' (assumeFact_countFree env fs _) fun _ => .pure' _

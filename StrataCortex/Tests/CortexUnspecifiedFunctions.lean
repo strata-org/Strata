@@ -380,36 +380,10 @@ First mismatch: bv32 with bv64.
   typeCheck { mainOf [] with functions := [fn "B" [] .bool] }
   typeCheck (mainOf [.init "b" bv32 none (at_ 112), .set "b" (some (.op "T" [.bv 64 5])) (at_ 112)])
 
-/-- An entry whose jump compares `x` with one, in a program that declares `fns`. -/
-meta def jumper (fns : List Wire.Function) (x : Wire.Expr) : Wire.Program :=
-  { composites := [], constrained := [], functions := fns, procedures := [
-      { name := "main", inputs := [], outputs := [], throws := none, requires := [], entry := true, source := at_ 400,
-        body := some { entry := "b0", handlers := [], blocks := [
-          blk "b0" [.init "i" bv32 (some (bv 0)) (at_ 401)]
-            (.condGoto (.op "Bv32.SLt" [x, bv 1]) "b1" "b1" (at_ 402)),
-          blk "b1" [] (.finish (at_ 403))] } }] }
-
--- The interpreter assigns a jump's condition to a variable first, so as to stop there at an unspecified value, only in
--- a program that applies a function without a body: one that only declares it runs as without it.
-#guard
-  let blocks (p : Wire.Program) := (Cortex.wireToCortexForRun p >>= Cortex.Interp.lower).toOption.map fun m =>
-    m.procedures.map fun q => (q.body.map (·.cfg.blocks.map (·.1))).getD []
-  match blocks (jumper [] (.var "i")), blocks (jumper [fn "T" [bv32] bv32] (.var "i")),
-      blocks (jumper [fn "T" [bv32] bv32] (.op "T" [.var "i"])) with
-  | some plain, some declared, some applied => declared == plain && applied != plain
-  | _, _, _ => false
-
 -- Each value type has the literal default that `unspecifiedUse?` puts in place of an unspecified value.
 #guard ([.int, .real, .string, .cpString, .u16String, .u8String, .u32String, .bitvec 8, .bitvec 32, .bitvec 64] :
     List Lambda.LMonoTy).all fun t =>
   Cortex.opaqueValueTy (.forAll [] t) && (Cortex.Interp.literalDefault (.forAll [] t)).isSome
 #guard !Cortex.opaqueValueTy (.forAll [] .bool)
-
--- The direct interpreter does not evaluate a function without a body.
-/-- info: main: an expression did not evaluate -/
-#guard_msgs in
-#eval match Cortex.wireToCortex (mainOf (hash "a" "T" 5 111)) >>= (Cortex.interpretProgramDirect · 1000) with
-  | .ok o => for (name, reason) in o.errors do IO.println s!"{name}: {reason}"
-  | .error e => IO.println e
 
 end Cortex.UnspecifiedFunctionsTest

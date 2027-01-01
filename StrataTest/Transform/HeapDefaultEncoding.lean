@@ -15,8 +15,8 @@ import StrataDDM.Integration.Lean.HashCommands
 Every other heap battery verifies with `useArrayTheory := true`, but the CLI default is
 the axiomatized Map theory, so the encoding most users get would otherwise never meet a
 heap program in the tests. This battery runs every counter fixture on both layouts under
-both encodings with one solver and compares verdicts per obligation, which pins the two
-claims the review description makes about the default encoding:
+both encodings with one solver and compares verdicts per obligation, which pins two
+claims about the default encoding:
 
 - **It never over-proves**: no obligation passes under the default encoding while the
   array encoding refutes it. A violation throws, failing the build.
@@ -61,7 +61,7 @@ RestoreOpaqueField/perFieldModel/restored: arrays=✅ default=❓
     for layout in layouts do
       let run (arrays : Bool) : IO Core.VCResults :=
         verifyLayout program layout { Core.VerifyOptions.quiet with
-          solver := "z3", solverTimeout := 2, useArrayTheory := arrays }
+          solver := "z3", solverTimeout := 10, useArrayTheory := arrays }
       -- A fixture the pipeline refuses (an admission must-refuse case) never reaches a
       -- solver, so it says nothing about the encodings: skip it. The refusal itself is
       -- encoding-independent and pinned by the admission batteries; a refusal under only

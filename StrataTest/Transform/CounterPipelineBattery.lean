@@ -18,8 +18,12 @@ import StrataDDM.Integration.Lean.HashCommands
 /-! # Heap pipeline regression tests
 
 The fixtures check allocation, field updates, frames and source counterexamples through
-verification and bug-finding. Admission tests cover the hosted vocabulary's
-reservation and heap-free identity. `HeapCFG.lean` covers CFG bodies. -/
+verification and bug-finding. In file order: per-fixture verdict pins in both modes
+(Account, TwoObjects, MixedFieldWrite, UnionHiddenBit and kin); reserved-name admission;
+the hosted-vocabulary hint, including its anchoring to a leading `file:line:col:` prefix;
+the `Ref.tag(Ref.null)` battery; whole-heap havoc; the self-vacating full-pool
+battery; heap-free byte identity; the CLI reader's UTF-8 ranges and header comments; and
+SARIF marking of passes outside the proved fragment. `HeapCFG.lean` covers CFG bodies. -/
 meta section
 
 open StrataTest.CounterFixtures (fixture textClient)
@@ -69,15 +73,14 @@ mistakenAlias: ❓ unknown
 #guard_msgs (whitespace := lax) in
 #eval verdicts "TwoObjects"
 
--- These procedures replace the entire heap via `havoc h`. The
--- elaboration rejects both before selecting a solver.
-#eval do
-  for name in ["Refresh", "UnallocatedLocationEquality"] do
-    let p ← fixture name
-    let .error msg := Core.Heap.Concrete.elaborate p
-      | throw (IO.userError s!"{name}: expected whole-heap havoc to be refused")
-    unless msg.message.contains "whole-heap havoc" do
-      throw (IO.userError s!"{name}: {msg.message}")
+-- These procedures replace the entire heap via `havoc h` and constrain the new heap by
+-- assumptions: the contracts that follow from them pass on both layouts, and the
+-- deliberately false branch asserts are never certified.
+#eval show IO Unit from do
+  for (name, valid, invalid) in [
+      ("Refresh", ["sameInventory"], ["leftWorker", "rightWorker"]),
+      ("UnallocatedLocationEquality", ["sameInventory", "sameUnallocatedSet"], [])] do
+    StrataTest.CounterFixtures.checkLabels name (← fixture name) valid invalid opts
 
 /--
 info: haveTwoOpenSeats: ❓ unknown
@@ -342,6 +345,55 @@ heap source: Ref.null collides with the hosted heap API
       hosted heap vocabulary: write |Ref.null| to use it as your own name, or verify with \
       --heap-api on." do
     throw (IO.userError s!"expected a quoting hint, got: {parseHinted.message}")
+  -- A path component is not program text: a plain syntax error in a file under a
+  -- directory named like the vocabulary gets no hint, in either mode.
+  for parsing in [true, false] do
+    let pathErr := Core.Heap.Hosting.withHostedHint { decls := [] }
+      (Strata.Message.fromString
+        "/tmp/slt/Ref/bad.core.st:2:10: unexpected token ';'; expected expression")
+      (parsing := parsing)
+    unless pathErr.message ==
+        "/tmp/slt/Ref/bad.core.st:2:10: unexpected token ';'; expected expression" do
+      throw (IO.userError s!"hint fired on a path component: {pathErr.message}")
+  let fieldPathErr := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString "/tmp/t/Field/bad.core.st:3:4: Unknown type Thing")
+  unless fieldPathErr.message == "/tmp/t/Field/bad.core.st:3:4: Unknown type Thing" do
+    throw (IO.userError s!"hint fired on a Field path component: {fieldPathErr.message}")
+  -- A path may contain spaces; its components still never count as uses.
+  let spacePathErr := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString
+      "/tmp/My Ref/bad.core.st:2:10: unexpected token ';'; expected expression")
+    (parsing := true)
+  unless spacePathErr.message ==
+      "/tmp/My Ref/bad.core.st:2:10: unexpected token ';'; expected expression" do
+    throw (IO.userError s!"hint fired on a spaced path component: {spacePathErr.message}")
+  -- The hint still fires under such a directory when the diagnostic itself names
+  -- the vocabulary, an apostrophe in the prose included.
+  let pathToken := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString
+      "/tmp/slt/Ref/bad.core.st:4:8: unexpected token 'Ref.tag'; expected identifier")
+    (parsing := true)
+  unless pathToken.message == "/tmp/slt/Ref/bad.core.st:4:8: unexpected token 'Ref.tag'; \
+      expected identifier\nRef.tag is hosted heap vocabulary: write |Ref.tag| to use it as \
+      your own name, or verify with --heap-api on." do
+    throw (IO.userError s!"expected a quoting hint under a Ref directory: {pathToken.message}")
+  let apostrophe := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString "can't resolve Ref.tag here") (parsing := true)
+  unless apostrophe.message == "can't resolve Ref.tag here\nRef.tag is hosted heap \
+      vocabulary: write |Ref.tag| to use it as your own name, or verify with --heap-api on." do
+    throw (IO.userError s!"expected a hint despite the apostrophe: {apostrophe.message}")
+  let pathBody := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString "/tmp/slt/Ref/ok.core.st:1:2: Unknown type Heap")
+  unless pathBody.message == "/tmp/slt/Ref/ok.core.st:1:2: Unknown type Heap\nHeap is \
+      hosted heap vocabulary: declare it, or verify with --heap-api on." do
+    throw (IO.userError s!"expected a declare hint under a Ref directory: {pathBody.message}")
+  -- Without a leading location prefix, a `digits:digits:` run later in the line is the
+  -- diagnostic's own text: the vocabulary word before it still counts.
+  let laterRun := Core.Heap.Hosting.withHostedHint { decls := [] }
+    (Strata.Message.fromString "assertion failed: Heap read at 3:4: out of range")
+  unless laterRun.message == "assertion failed: Heap read at 3:4: out of range\nHeap is \
+      hosted heap vocabulary: declare it, or verify with --heap-api on." do
+    throw (IO.userError s!"expected a hint before a later digits run: {laterRun.message}")
 
 /-! A write to one object preserves the same field of another object. Check that
     the concrete source and its optional split verify that assertion. -/
@@ -378,7 +430,7 @@ heap source: Ref.null collides with the hosted heap API
           unless results.any (fun r => r.obligation.label == label && r.isSuccess) do
             throw (IO.userError s!"{name}/{site}/{label} should pass")
         let (badVC, raw) ← StrataTest.CounterFixtures.rawValidity results bad name
-        -- These live-entry controls currently return UNKNOWN. If a solver recovers SAT,
+        -- These live-entry controls are pinned to ❓ unknown; if a solver recovers SAT,
         -- the ordinary concrete verifier must report the field-write failures again.
         let acceptable := match raw.result with
           | .unknown _ => badVC.formatOutcome == "❓ unknown"
@@ -391,6 +443,36 @@ heap source: Ref.null collides with the hosted heap API
           unless (answer.result == .unsat && vc.isSuccess) ||
               ((answer.result matches .unknown _) && vc.formatOutcome == "❓ unknown") do
             throw (IO.userError s!"{name}/{site}/distinctObjects: {vc.formatOutcome}")
+
+-- `Ref.tag(Ref.null)` is deliberately unconstrained: no client can prove a tag for the
+-- null reference, in either direction, layout or encoding. Null still owns a real row:
+-- a write at `Ref.null` reads back, keeping reads and writes total there too.
+#eval show IO Unit from do
+  let nullTag ← textClient "nullTag" "const t : Tag;
+    const pos : Field int;
+    procedure tagEq() { check [tagEq]: Ref.tag(Ref.null) == t; };
+    procedure tagNe() { check [tagNe]: !(Ref.tag(Ref.null) == t); };
+    procedure nullRow(inout h : Heap) {
+      h := Heap.write(h, Ref.null, pos, 7);
+      check [roundTrip]: Heap.read(h, Ref.null, pos) == 7;
+    };"
+  for useArrays in [false, true] do
+    let options := { Core.VerifyOptions.quiet with
+      useArrayTheory := useArrays, solverTimeout := 10 }
+    for layout in StrataTest.CounterFixtures.layouts do
+      let site := StrataTest.CounterFixtures.layoutName layout
+      let results ← StrataTest.CounterFixtures.verifyLayout nullTag layout options
+      unless results.any (fun r => r.obligation.label == "roundTrip" && r.isSuccess) do
+        throw (IO.userError s!"nullTag/{site}: a write at Ref.null must read back")
+      for label in ["tagEq", "tagNe"] do
+        let (vc, raw) ← StrataTest.CounterFixtures.rawValidity results label "nullTag"
+        let acceptable := match raw.result with
+          | .sat _ => !vc.isSuccess
+          | .unknown _ => vc.formatOutcome == "❓ unknown"
+          | _ => false
+        unless acceptable do
+          throw (IO.userError
+            s!"nullTag/{site}/{label}: expected sat or unknown, got {vc.formatOutcome}")
 
 -- A skipped obligation must remain unchecked even when its source assertion could fail.
 #eval show IO Unit from do
@@ -469,48 +551,62 @@ heap source: Ref.null collides with the hosted heap API
     | .error e => IO.println s!"translation failed: {e}"
   | _ => IO.println "parse failed"
 
-/-! ## The full pipeline refuses whole-heap havoc before reaching the solver -/
+/-! ## Whole-heap havoc assigns an arbitrary heap
 
-#eval do
+After `havoc h` nothing relates `h` to `old h`, even when the only field has a single
+value: the frame claim is never certified, on either layout. -/
+
+#eval show IO Unit from do
   let p ← textClient "havocFrame" "datatype Token () { Only() };\n\
-    const C.f : Field Token;\nconst C.k : FieldId;\n\
-    axiom [C.fieldId]: Field.id(C.f) == C.k;\n\
+    const C.f : Field Token;\n\
     procedure probe(inout h : Heap)\n\
     spec { ensures [arbitraryHeapsHaveSameFields]: Heap.onlyModifies(old h, h, Locs.none()); }\n\
     { havoc h; };\n"
-  let .error msg ← (Core.verifyProgram p opts).toBaseIO
-    | throw (IO.userError "expected whole-heap havoc to be rejected")
-  unless msg.contains "procedure probe: a heap assignment must write on the current heap; \
-      whole-heap havoc is unsupported" do
-    throw (IO.userError msg)
+  StrataTest.CounterFixtures.checkLabels "havocFrame" p [] ["arbitraryHeapsHaveSameFields"] opts
 
-/-! ## Rule 7, the nested-binder case
+/-! ## A full reference pool is sayable, and self-vacating
 
-A `Ref` quantifier nested under an outer quantifier and inside a conjunction is still
-checked at its own binder (the de Bruijn shift): the outer `int` binder does not hide
-it. -/
+A client may quantify over references. One who assumes that every non-null
+reference is allocated keeps a consistent program — a companion check pins that
+the assumption alone certifies nothing — but the next `Heap.new` assumes a
+freshness no reference provides, so every check after that call passes,
+`assert [boom]: false` included, exactly as in the source, whose allocator
+carries the same assumption. `--check-level full` reports those checks as
+unreachable instead of silently green. The null exclusion keeps the assumption
+about the pool, not about `Ref.null`, which no heap ever allocates: without it
+the assumption is false on its own and vacates every check by itself. -/
 
-/--
-info: heapWellFormed (guarded Ref quantifiers): axiom Bad.nested: the quantifier `forall r : Ref` is not guarded: guard r with Heap.allocated, a Map Ref bool select, or equality with a binder-free Ref term (e.g. `forall a b :: m[a] && m[b] ==> a == b`)
--/
-#guard_msgs (whitespace := lax) in
-#eval do
-  let p ← fixture "Account"
-  let refTy' : Lambda.LMonoTy := refTy
-  let intTy : Lambda.LMonoTy := .tcons "int" []
-  let noTr : Core.Expression.Expr := Lambda.LExpr.noTrigger heapLoc
-  -- forall i : int :: forall r : Ref :: r == r  (unguarded, nested)
-  let nested : Core.Expression.Expr :=
-    .quant heapLoc .all "i" (some intTy) noTr
-      (.quant heapLoc .all "r" (some refTy') noTr
-        (.eq heapLoc (.bvar heapLoc 0) (.bvar heapLoc 0)))
-  let badAx : Core.Decl := .ax { name := "Bad.nested", e := nested } .empty
-  let bad : Core.Program := { decls := p.decls ++ [badAx] }
-  match Core.Heap.Concrete.elaborate bad with
-  | .error msg => IO.println ("\n".intercalate
-      ((msg.message.splitOn "\n").filter
-        (·.startsWith "heapWellFormed (guarded Ref quantifiers)")))
-  | .ok _ => throw (IO.userError "elaboration admitted the unguarded nested quantifier")
+#eval show IO Unit from do
+  let fullPool ← textClient "fullPool" "const t : Tag;
+    procedure p(inout h : Heap) {
+      assume [full]: forall r : Ref :: r != Ref.null ==> Heap.allocated(h, r);
+      var x : Ref;
+      call Heap.new(inout h, t, out x);
+      check [boom]: false;
+    };"
+  -- The companion: the same assumption with no `Heap.new` after it certifies nothing —
+  -- a false assert before the call must stay uncertified on every layout.
+  let beforeNew ← textClient "fullPoolBefore" "const t : Tag;
+    procedure p(inout h : Heap) {
+      assume [full]: forall r : Ref :: r != Ref.null ==> Heap.allocated(h, r);
+      check [beforeNew]: false;
+    };"
+  let options := { Core.VerifyOptions.quiet with solverTimeout := 10 }
+  for layout in StrataTest.CounterFixtures.layouts do
+    let site := StrataTest.CounterFixtures.layoutName layout
+    let results ← StrataTest.CounterFixtures.verifyLayout fullPool layout options
+    unless results.any (fun r => r.obligation.label == "boom" && r.isSuccess) do
+      throw (IO.userError s!"fullPool/{site}: expected [boom] to pass vacuously")
+    let early ← StrataTest.CounterFixtures.verifyLayout beforeNew layout options
+    if early.any (fun r => r.obligation.label == "beforeNew" && r.isSuccess) then
+      throw (IO.userError s!"fullPoolBefore/{site}: a false assert before Heap.new \
+        must not be certified")
+    let flagged ← StrataTest.CounterFixtures.verifyLayout fullPool layout
+      { options with checkLevel := .full }
+    unless flagged.any (fun r => r.obligation.label == "boom"
+        && r.formatOutcome.contains "unreachable") do
+      throw (IO.userError s!"fullPool/{site}: --check-level full did not report [boom] \
+        unreachable: {flagged.map (·.formatOutcome)}")
 
 /-! ## Heap-free programs: the optional heap phase is a byte-level no-op -/
 
@@ -913,10 +1009,10 @@ program's own declarations. -/
 -- order through admission.
 #eval show IO Unit from do
   let p ← textClient "locsObjs"
-    "const k0 : FieldId;\n\
+    "const C.k : Field int;\n\
      procedure Spread(h : Heap, s : Map Ref bool)\n\
-     spec { ensures [contained]: Locs.subset(Locs.objs(s, k0),\n\
-       Locs.union(Locs.objs(s, k0), Locs.at(Ref.null, k0))); }\n\
+     spec { ensures [contained]: Locs.subset(Locs.objs(s, Field.id(C.k)),\n\
+       Locs.union(Locs.objs(s, Field.id(C.k)), Locs.at(Ref.null, Field.id(C.k)))); }\n\
      { };"
   let _ ← IO.ofExcept ((Core.Heap.Concrete.elaborate p).mapError (·.message))
 
@@ -1155,7 +1251,7 @@ marked sarif messages: 0 of 1
         throw (IO.userError s!"unexpected {label} verdict: {goal.formatOutcome}")
     match ← (Core.verifyProgram copy opts (pipeline := some route)).toBaseIO with
     | .error e =>
-      unless e.contains "Heap local" && e.contains "heap equality" do
+      unless e.contains "heap equality" do
         throw (IO.userError s!"unexpected rejection of heap copy: {e}")
     | .ok _ =>
       throw (IO.userError s!"{StrataTest.CounterFixtures.layoutName layout} admitted a heap copy")
@@ -1184,22 +1280,29 @@ marked sarif messages: 0 of 1
 
 /-! A source model can contain a non-null reference which no allocation history
     ever allocates. Both concrete layouts also have heap values marking that reference
-    live. Reasserting the prefix axiom over *all* those heaps would force the sentinel
-    to be null. Its defining-shaped left side has a real, constant-true body. -/
+    live, so an axiom over *all* those heaps would force the sentinel to be null. No
+    axiom binds a heap: elaboration refuses it at the top level and attached to a
+    function, as a free heap parameter or a bound heap. -/
 
-/-- info: elaboration rejects the attached heap axiom and retains the scalar axiom and client checks -/
+/-- info: elaboration rejects the heap axioms and retains the scalar axiom and client checks -/
 #guard_msgs in
 #eval show IO Unit from do
-  let p ← textClient "never-allocated-sentinel.core.st"
-    "const sentinel : Ref;\nconst n : int;\n\
+  let scalar := "const sentinel : Ref;\nconst n : int;\n\
      function Dead(h : Heap, r : Ref) : bool { true }\n\
-     axiom [ordinary]: n == 6;\n\
-     axiom [neverAllocSentinel] (h : Heap, r : Ref) { Heap.allocated(h,r) }:\n\
-       Dead(h,r) == (r != sentinel || !Heap.allocated(h,r));\n\
-     procedure Probe(inout h : Heap) spec { requires [ghost]: sentinel != Ref.null; } {\n\
+     axiom [ordinary]: n == 6;\n"
+  let probe := "procedure Probe(inout h : Heap) spec { requires [ghost]: sentinel != Ref.null; } {\n\
        check [bodyAndAxiom]: Dead(h,sentinel) && n == 6;\n\
        check [ghostIsNull]: sentinel == Ref.null;\n\
      };"
+  let sentinel ← textClient "never-allocated-sentinel.core.st" (scalar ++
+    "axiom [neverAllocSentinel] (h : Heap, r : Ref) { Heap.allocated(h,r) }:\n\
+       Dead(h,r) == (r != sentinel || !Heap.allocated(h,r));\n" ++ probe)
+  match Concrete.elaborate sentinel with
+  | .error msg =>
+    unless msg.message.contains "axiom neverAllocSentinel: an axiom may not bind a heap" do
+      throw (IO.userError s!"unexpected diagnostic: {msg.message}")
+  | .ok _ => throw (IO.userError "elaboration admitted the heap axiom")
+  let p ← textClient "never-allocated-sentinel-scalar.core.st" (scalar ++ probe)
   let attach (ax : Expr) : Program := { p with decls := p.decls.map fun d => match d with
     | .func f md => if f.name.name == "Dead" then .func { f with axioms := [ax] } md else d
     | _ => d }
@@ -1212,7 +1315,7 @@ marked sarif messages: 0 of 1
   for ax in [dead (.read heapLoc "h" none), bound] do
     match Concrete.elaborate (attach ax) with
     | .error msg =>
-      unless msg.message.contains "function Dead: an attached axiom may not range over Heap" do
+      unless msg.message.contains "function Dead: an axiom may not bind a heap" do
         throw (IO.userError s!"unexpected diagnostic: {msg.message}")
     | .ok _ => throw (IO.userError "elaboration admitted the heap-ranging axiom")
   let r : Expr := .read heapLoc "r" none
@@ -1220,7 +1323,7 @@ marked sarif messages: 0 of 1
   let typed ← prepare p
   let (_, lowered) ← IO.ofExcept (phaseOn Strata.Core.passPerFieldModel typed)
   let names := lowered.decls.map (·.name.name)
-  unless !names.contains "neverAllocSentinel" && names.contains "ordinary" &&
+  unless names.contains "ordinary" &&
       (lowered.decls.flatMap Core.Decl.functions).any (fun f =>
         f.name.name == "Dead" && f.body.isSome && f.axioms.any (·.collectFvarNames.contains "r")) do
     throw (IO.userError "perFieldModel: wrong set of translated definitions or assumptions")
@@ -1231,26 +1334,35 @@ marked sarif messages: 0 of 1
     let .ok outcome := r.outcome | throw (IO.userError s!"perFieldModel: no verdict for {label}")
     unless outcome.isPass == valid do
       throw (IO.userError s!"perFieldModel: {label}: {r.formatOutcome}")
-  IO.println "elaboration rejects the attached heap axiom and retains the scalar axiom \
+  IO.println "elaboration rejects the heap axioms and retains the scalar axiom \
     and client checks"
 
-/- The source axiom entails `flag`, even in procedures with no heap parameter.
-   A target countermodel after dropping the axiom must stay unconfirmed. -/
+/- An axiom stating `flag` through a function of every heap binds a heap and is refused.
+   Its binder-free equivalent states `flag` directly, and every procedure, with a heap or
+   without, proves it on both layouts. -/
 #eval show IO Unit from do
-  let p ← textClient "omitted-global.core.st"
+  let lifted ← textClient "lifted-flag.core.st"
     "const flag : bool;\n\
      function always(h : Heap) : bool { true }\n\
      axiom [liftFlag] (h : Heap): always(h) == flag;\n\
-     procedure |check|(inout h : Heap) { check [withHeap]: flag; };\n\
+     procedure |check|(inout h : Heap) { check [withHeap]: flag; };"
+  match Concrete.elaborate lifted with
+  | .error msg =>
+    unless msg.message.contains "axiom liftFlag: an axiom may not bind a heap" do
+      throw (IO.userError s!"unexpected diagnostic: {msg.message}")
+  | .ok _ => throw (IO.userError "elaboration admitted the heap axiom")
+  let p ← textClient "binder-free-flag.core.st"
+    "const flag : bool;\n\
+     axiom [liftFlag]: flag == true;\n\
+     procedure |check|(inout h : Heap) { check [withHeap]: flag; check [notFlag]: !flag; };\n\
      procedure scalar() { check [withoutHeap]: flag; };"
   for layout in StrataTest.CounterFixtures.layouts do
     let site := StrataTest.CounterFixtures.layoutName layout
     let results ← StrataTest.CounterFixtures.verifyLayout p layout opts
-    for label in ["withHeap", "withoutHeap"] do
-      let (r, raw) ← StrataTest.CounterFixtures.rawValidity results label site
-      let expected := if layout.isSome then raw.result.isSat && r.hasValidityUnknown
-                      else raw.result == .unsat && r.isSuccess
-      unless expected do
-        throw (IO.userError s!"{site}/{label}: {r.formatOutcome}, raw {repr raw.result}")
+    for (label, valid) in [("withHeap", true), ("withoutHeap", true), ("notFlag", false)] do
+      let some r := results.find? (·.obligation.label == label)
+        | throw (IO.userError s!"{site}: missing {label}")
+      unless r.isSuccess == valid do
+        throw (IO.userError s!"{site}/{label}: {r.formatOutcome}")
 
 end

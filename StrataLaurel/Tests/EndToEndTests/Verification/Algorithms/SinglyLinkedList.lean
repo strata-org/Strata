@@ -60,6 +60,7 @@ procedure reverse(nx: Sequence<int>, head: int, len: int) returns (res: Sequence
   res := m;
   newHead := prev
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end
 
 #eval testLaurelVerification (options := benchmarkOptions) <|
@@ -111,4 +112,5 @@ procedure reverse(nx: Sequence<int>, head: int, len: int) returns (res: Sequence
   res := m;
   newHead := prev
 };
+// current cortex-verify: fails Laurel to Cortex translation failed: [Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support a call of procedure 'path' in a contract has no pure form: its body is not a single returned expression, Cortex does not support this construct in expression position, Cortex does not support this construct in expression position]
 #end

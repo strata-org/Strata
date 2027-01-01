@@ -721,7 +721,8 @@ theorem baseCmd_sim {Γ : UnorderedProgram} {f : Fac} {σ σ' σ₁ : Store} {c 
   | assert l e md =>
     cases h
     have hv := hev e (by simp [IRCmd.exprs])
-    exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ .nil, .inl ⟨rfl, rfl⟩⟩
+    exact ⟨σ', _, .eval_assert, .cons ⟨rfl, rfl, trivial, rfl, rfl, hv⟩
+      (.cons ⟨rfl, rfl, trivial, rfl, rfl, hv⟩ .nil), .inl ⟨rfl, rfl⟩⟩
   | check l e md =>
     cases h
     exact ⟨σ', _, .eval_check, hsame l e _ _ (by simp [IRCmd.exprs]) (.inl rfl), .inl ⟨rfl, rfl⟩⟩

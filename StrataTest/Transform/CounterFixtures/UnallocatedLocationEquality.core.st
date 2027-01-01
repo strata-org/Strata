@@ -1,8 +1,9 @@
 program Core;
 
 const Tag.Server : Tag;
-// A must-refuse input: the whole-heap `havoc h` below is rejected at admission
-// (`CounterPipelineBattery`); the location-set assertions never reach a solver.
+// The whole-heap `havoc h` below assigns an arbitrary heap, which the assumption then
+// constrains to the same inventory, so the unallocated location sets agree too: both
+// postconditions are pinned to pass on both layouts (`CounterPipelineBattery`).
 axiom [oneClass] (t : Tag): t == Tag.Server;
 
 procedure refresh(inout h : Heap, server : Ref)

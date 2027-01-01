@@ -54,7 +54,7 @@ private def EvalStep.finish (F : FactoryG TBase L)
   | .done r => r
   | .cont e flag => combineEvalResValueFlag flag (k e)
   | .classify e flag =>
-    combineEvalResValueFlag flag (e, if isValue F e then .value true else .nonvalue)
+    combineEvalResValueFlag flag (e, if isValue F e then .value true else .stuck)
 
 /-- The rest of `eval`'s call of a factory function without `shortCircuit`, given the
     results of its arguments, with `k` for the evaluation of the inlined body or of the
@@ -62,7 +62,7 @@ private def EvalStep.finish (F : FactoryG TBase L)
 private def callBody (F : FactoryG TBase L) (e op_expr : LExpr TBase.mono L)
     (lfunc : LFuncG TBase L) (argResults : List (LExpr TBase.mono L × EvalResult))
     (k : LExpr TBase.mono L → LExpr TBase.mono L × EvalResult) : LExpr TBase.mono L × EvalResult :=
-  let argsAllFull := argResults.all (fun r => r.snd.isValueTrue)
+  let argsAllFull := argResults.all (fun r => r.snd.isFull)
   let args := argResults.map Prod.fst
   let constrArgAt (idx : Option Nat) :=
     match idx with
@@ -87,19 +87,19 @@ private def callBody (F : FactoryG TBase L) (e op_expr : LExpr TBase.mono L)
       match lfunc.concreteEval with
       | none =>
         combineEvalResValueFlag argsAllFull
-          (rebuilt, if isValue F rebuilt then .value true else .nonvalue)
+          (rebuilt, if isValue F rebuilt then .value true else .stuck)
       | some ceval =>
         match ceval rebuilt.metadata op_expr.opTy? args with
         | .some e' => combineEvalResValueFlag argsAllFull (k e')
         | .none => (rebuilt, .nonvalue)
     else
-      (rebuilt, .nonvalue)
+      combineEvalResValueFlag argsAllFull (rebuilt, .stuck)
 
 /-- `callBody` as a step: what remains once the arguments are evaluated. -/
 private def callStep (F : FactoryG TBase L) (e op_expr : LExpr TBase.mono L)
     (lfunc : LFuncG TBase L) (argResults : List (LExpr TBase.mono L × EvalResult)) :
     EvalStep TBase L :=
-  let argsAllFull := argResults.all (fun r => r.snd.isValueTrue)
+  let argsAllFull := argResults.all (fun r => r.snd.isFull)
   let args := argResults.map Prod.fst
   let constrArgAt (idx : Option Nat) :=
     match idx with
@@ -127,7 +127,7 @@ private def callStep (F : FactoryG TBase L) (e op_expr : LExpr TBase.mono L)
         match ceval rebuilt.metadata op_expr.opTy? args with
         | .some e' => .cont e' argsAllFull
         | .none => .done (rebuilt, .nonvalue)
-    else .done (rebuilt, .nonvalue)
+    else .done (combineEvalResValueFlag argsAllFull (rebuilt, .stuck))
 
 omit [Inhabited TBase.IDMeta] [Traceable EvalProvenance TBase.Metadata] [LocEnv TBase L S] [BEq L] in
 /-- `callBody` is `callStep` finished with the same continuation. -/
@@ -321,7 +321,7 @@ private def appStep (e : LExpr TBase.mono L)
     (r1 r2 : LExpr TBase.mono L × EvalResult) : EvalStep TBase L :=
   let e1' := r1.fst
   let e2' := r2.fst
-  let subsFull := r1.snd.isValueTrue && r2.snd.isValueTrue
+  let subsFull := r1.snd.isFull && r2.snd.isFull
   match e1' with
   | .abs mAbs _ _ e1' =>
     let e' := betaReduceWithShared (fun metaReplacementVar =>
@@ -360,10 +360,12 @@ private theorem evalIte_eq (n : Nat) (F : FactoryG TBase L) (env : S) (m : TBase
     evalIte n F env m c t f =
       match boolLit? (eval n F env c).fst with
       | some true => ((eval n F env t).fst,
-          (eval n F env t).snd.combineValueFlag (eval n F env c).snd.isValueTrue)
+          (eval n F env t).snd.combineValueFlag (eval n F env c).snd.isFull)
       | some false => ((eval n F env f).fst,
-          (eval n F env f).snd.combineValueFlag (eval n F env c).snd.isValueTrue)
-      | none => (.ite m (eval n F env c).fst (eval n F env t).fst (eval n F env f).fst, .nonvalue) := by
+          (eval n F env f).snd.combineValueFlag (eval n F env c).snd.isFull)
+      | none => (.ite m (eval n F env c).fst (eval n F env t).fst (eval n F env f).fst,
+          EvalResult.stuck.combineValueFlag ((eval n F env c).snd.isFull &&
+            (eval n F env t).snd.isFull && (eval n F env f).snd.isFull)) := by
   rw [evalIte]
   simp only []
   generalize (eval n F env c) = rc
@@ -701,7 +703,7 @@ private def evalPC (n : Nat) (e : LExpr TBase.mono L) : EvalM F env (EvalR F env
             pure ⟨combineEvalResValueFlag flag r.output, by
               show _ = eval (n' + 1) F env e; rw [hpre, hst, EvalStep.finish, r.eq]⟩
           | .classify e' flag =>
-            pure ⟨combineEvalResValueFlag flag (e', if isValue F e' then .value true else .nonvalue), by
+            pure ⟨combineEvalResValueFlag flag (e', if isValue F e' then .value true else .stuck), by
               show _ = eval (n' + 1) F env e; rw [hpre, hst, EvalStep.finish]⟩
       | none => do
         let r ← evalCorePC n' e
@@ -717,7 +719,7 @@ private def evalShortCircuitPC (n' : Nat) (e op_expr a : LExpr TBase.mono L)
   let r1 ← cachedEval F env n' a (evalPC n' a)
   have hpre : evalShortCircuit n' F env e op_expr a rest ceval =
       match (if isValue F r1.output.fst then ceval e.metadata op_expr.opTy? (r1.output.fst :: rest) else none) with
-      | some e' => combineEvalResValueFlag r1.output.snd.isValueTrue (eval n' F env e')
+      | some e' => combineEvalResValueFlag r1.output.snd.isFull (eval n' F env e')
       | none =>
         (mkApp (T := TBase.mono) e.metadata op_expr (r1.output.fst :: rest.map (fun x => (eval n' F env x).fst)),
           .nonvalue) := by
@@ -726,7 +728,7 @@ private def evalShortCircuitPC (n' : Nat) (e op_expr a : LExpr TBase.mono L)
   | some e' => do
     noteTerm F env e'
     let r ← cachedEval F env n' e' (evalPC n' e')
-    pure ⟨combineEvalResValueFlag r1.output.snd.isValueTrue r.output, by
+    pure ⟨combineEvalResValueFlag r1.output.snd.isFull r.output, by
       rw [hpre]; simp only [hm]; rw [r.eq]⟩
   | none => do
     let rs ← mapResults (fun x => cachedEval F env n' x (evalPC n' x)) rest
@@ -787,7 +789,7 @@ private def evalAppPC (n' : Nat) (e e1 e2 : LExpr TBase.mono L) :
     let r ← cachedEval F env n' e' (evalPC n' e')
     pure ⟨combineEvalResValueFlag flag r.output, by rw [hpre, hst, EvalStep.finish, r.eq]⟩
   | .classify e' flag =>
-    pure ⟨combineEvalResValueFlag flag (e', if isValue F e' then .value true else .nonvalue), by
+    pure ⟨combineEvalResValueFlag flag (e', if isValue F e' then .value true else .stuck), by
       rw [hpre, hst, EvalStep.finish]⟩
   termination_by (n', 1)
 
@@ -798,7 +800,7 @@ private def evalEqPC (n' : Nat) (m : TBase.Metadata) (e1 e2 : LExpr TBase.mono L
   let r2 ← cachedEval F env n' e2 (evalPC n' e2)
   let q := eqlFast F r1.output.fst r2.output.fst
   pure ⟨match q.1 with
-    | some b => (.const m (.boolConst b), .value (r1.output.snd.isValueTrue && r2.output.snd.isValueTrue))
+    | some b => (.const m (.boolConst b), .value (r1.output.snd.isFull && r2.output.snd.isFull))
     | none => (.eq m r1.output.fst r2.output.fst, .nonvalue), by
     rw [evalEq, r1.eq, r2.eq, q.2]; rfl⟩
   termination_by (n', 1)
@@ -810,16 +812,17 @@ private def evalItePC (n' : Nat) (m : TBase.Metadata) (c t f : LExpr TBase.mono 
   match hb : boolLit? rc.output.fst with
   | some true => do
     let rt ← cachedEval F env n' t (evalPC n' t)
-    pure ⟨(rt.output.fst, rt.output.snd.combineValueFlag rc.output.snd.isValueTrue), by
+    pure ⟨(rt.output.fst, rt.output.snd.combineValueFlag rc.output.snd.isFull), by
       rw [evalIte_eq, rc.eq, hb, rt.eq]⟩
   | some false => do
     let rf ← cachedEval F env n' f (evalPC n' f)
-    pure ⟨(rf.output.fst, rf.output.snd.combineValueFlag rc.output.snd.isValueTrue), by
+    pure ⟨(rf.output.fst, rf.output.snd.combineValueFlag rc.output.snd.isFull), by
       rw [evalIte_eq, rc.eq, hb, rf.eq]⟩
   | none => do
     let rt ← cachedEval F env n' t (evalPC n' t)
     let rf ← cachedEval F env n' f (evalPC n' f)
-    pure ⟨(.ite m rc.output.fst rt.output.fst rf.output.fst, .nonvalue), by
+    pure ⟨(.ite m rc.output.fst rt.output.fst rf.output.fst, EvalResult.stuck.combineValueFlag
+        (rc.output.snd.isFull && rt.output.snd.isFull && rf.output.snd.isFull)), by
       rw [evalIte_eq, rc.eq, hb, rt.eq, rf.eq]⟩
   termination_by (n', 1)
 end

@@ -5,7 +5,7 @@
 -/
 
 import StrataLaurel.Implementation
-import Strata.Languages.Core.ProgramEval
+import Strata.Languages.Core.ProgramEvalM
 import StrataDDM.Integration.Lean.HashCommands
 import StrataLaurel.Tests.Util.TestLaurel
 
@@ -22,7 +22,7 @@ carries that into Core metadata, and `Core.Program.entryProcedures` reads it
 back.
 
 These tests exercise that path end-to-end at the Lean level (Laurel text → Core
-→ `entryProcedures` → `runEntry`), since the CLI command itself consumes a Laurel
+→ `entryProcedures` → `runEntryEval`), since the CLI command itself consumes a Laurel
 Ion file and there is no text→Ion CLI step to drive a shell test. The helper
 mirrors `laurelInterpretCommand`: translate to Core, then run every marked
 entry and report its result. -/
@@ -38,8 +38,10 @@ private def markedEntryNames (core : Core.Program) : List String :=
     selected and the outcome of each run. Prints, in order:
       * `entries: [..]` — the names selected purely from the markers, proving
         the marker (not a by-name `__main__`/`main` lookup) drove selection.
-      * one line per entry: `ok` or the runtime error (e.g. a failed `assert`).
-    Contracts run as runtime assertions, matching the interpret command. -/
+      * one line per entry: `ok` or why the run stopped (e.g. a failed `assert`).
+    Each entry runs under `EvalM` (`Core.Program.runEntryEval`), halting at the first failed
+    assertion, with `assume`s as no-ops (`AssumePolicy.ignore`), as in the `laurelInterpret`
+    command. -/
 private def runMarkedEntries (laurel : Laurel.LaurelProgram) (fuel : Nat := 10000) :
     IO Unit := do
   let core ← match ← Laurel.translate { analysisMode := .Execute } laurel with
@@ -57,9 +59,6 @@ private def runMarkedEntries (laurel : Laurel.LaurelProgram) (fuel : Nat := 1000
   match core.run with
   | .error diag => IO.println s!"setup failed: {diag}"
   | .ok E =>
-    -- `assume`s are no-ops at run time, as in `Core.Program.interpretEntries`: the record
-    -- `assume $tagOf(r) == C_TypeTag()` of a `new C` reads an abstract function.
-    let E := { E with ignoreAssumes := true }
     match Core.Program.entryProcedures core with
     | [] => IO.println "no entry marked"
     | entries =>
@@ -69,10 +68,14 @@ private def runMarkedEntries (laurel : Laurel.LaurelProgram) (fuel : Nat := 1000
         -- counter during translation, so we report `assert failed` rather than
         -- the volatile label; the command itself maps these back to source
         -- ranges instead of printing the raw label.
-        match (Core.Program.runEntry .execute E p fuel).error with
+        -- `assume`s are no-ops at run time, as in the `laurelInterpret` command: the record
+        -- `assume $tagOf(r) == C_TypeTag()` of a `new C` reads an abstract function.
+        let opts : Core.EvalOpts := { fuel := E.exprEnv.config.fuel, assertPolicy := .halt,
+                                      assumePolicy := .ignore, callMode := .execute }
+        match (Core.Program.runEntryEval opts E p fuel).halt with
         | none => IO.println s!"{name}: ok"
-        | some (.AssertFail ..) => IO.println s!"{name}: assert failed"
-        | some e => IO.println s!"{name}: {format (Imperative.EvalError.toFormat e)}"
+        | some (.assertFailed _) => IO.println s!"{name}: assert failed"
+        | some h => IO.println s!"{name}: {h.describe}"
 
 /-- Parse a Laurel `#strata` program for use with `runMarkedEntries`. -/
 private def parse (pgm : StrataDDM.Program) : IO Laurel.LaurelProgram :=

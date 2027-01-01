@@ -10,7 +10,7 @@ open StrataTest.Util
 open Strata
 
 #guard_msgs (drop info) in
-#eval testLaurelExecution {} <|
+#eval testLaurelExecution { skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 procedure nestedImpureStatements()
@@ -273,7 +273,7 @@ procedure whileInBranch(b: bool)
 
 #guard_msgs (drop info) in
 -- No interpreters: the annotated assertion fails under the verifier only; the interpreter cannot reach a parameterised non-entry procedure.
-#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true } <|
+#eval testLaurelExecution { skipCoreInterpreter := true, skipLaurelInterpreter := true, skipCortexInterpreter := true, skipCortexVerification := true } <|
 #strata
 program Laurel;
 // Regression: a loop with no assignment in a guarded branch must stay under its

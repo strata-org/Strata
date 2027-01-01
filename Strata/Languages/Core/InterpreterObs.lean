@@ -26,6 +26,7 @@ Key definitions:
 * `obsEval`: the `InterpObs` observation of `EvalM`.
 
 Key theorems: the `evalRun` run lemmas `evalRun_pure`, `evalRun_throw`, `evalRun_read_bind`,
+`evalRun_get_bind`,
 and `evalRun_emit_trace` (a successful `emit` prepends its event to the trace).
 
 Whole-run soundness of Core's `EvalM` and `ReplayM` runs (`runInterpEval_sound`,
@@ -38,12 +39,14 @@ open Imperative
 public section
 
 /-- The `StopReason` an `EvalHalt` reports to the generic engine: a `stuck` halt carries its reason,
-    and every other halt reports `expressionWasNotBoolean`. -/
+    an `assertDidNotReduceToBool` halt its engine reason, and every other halt reports
+    `expressionWasNotBoolean`. -/
 def evalHaltReason : EvalHalt → StopReason
   | .stuck r => r
   | .assertFailed _ => .expressionWasNotBoolean
   | .assumeDidNotReduceToBool _ => .expressionWasNotBoolean
   | .nondetChoiceUnsupported => .expressionWasNotBoolean
+  | .assertDidNotReduceToBool _ r => r
 
 /-- Run an `EvalM` computation under the options `opts` from the state `st`, reporting an `EvalHalt`
     error as its `evalHaltReason`. -/
@@ -57,6 +60,11 @@ def evalRun {α : Type} (x : EvalM α) (opts : EvalOpts) (st : EvalState) :
 theorem evalRun_read_bind {α : Type} (f : EvalOpts → EvalM α) (opts : EvalOpts)
     (st : EvalState) :
     evalRun ((read : EvalM EvalOpts) >>= f) opts st = evalRun (f opts) opts st := (rfl)
+
+/-- `evalRun` of `get >>= f` runs `f` at the current state. -/
+theorem evalRun_get_bind {α : Type} (f : EvalState → EvalM α) (opts : EvalOpts)
+    (st : EvalState) :
+    evalRun ((get : EvalM EvalState) >>= f) opts st = evalRun (f st) opts st := (rfl)
 
 /-- `evalRun` of an engine `throw r` fails with `r`, state unchanged. -/
 theorem evalRun_throw {α : Type} (r : StopReason) (opts : EvalOpts) (st : EvalState) :
@@ -82,18 +90,18 @@ theorem evalRun_emit_trace (ev : IEvent Expression) (opts : EvalOpts) (st st' : 
     (u : Unit) (h : evalRun (InterpEffects.emit (P := Expression) (m := EvalM) ev) opts st
         = (.ok u, st')) :
     st'.traceRev = ev :: st.traceRev := by
-  simp only [InterpEffects.emit, evalRun_read_bind] at h
-  (repeat' split at h) <;> cases h <;> rfl
+  cases ev <;> simp only [InterpEffects.emit, evalRun_read_bind, evalRun_get_bind] at h <;>
+    (repeat' split at h) <;> cases h <;> rfl
 
-/-- `EvalM`'s `choose` returns `evalDefaultChoice` if defined, else fails; the state is unchanged.
-    -/
+/-- `EvalM`'s `choose` returns `evalDefaultChoice` under `ChoicePolicy.pickDefault` if defined,
+    else fails; the state is unchanged. -/
 private theorem obsEval_choose (f : Lambda.Factory CoreLParams) (store : RStore Expression)
     (ty : Expression.Ty) (opts : EvalOpts) (st : EvalState) :
     evalRun (InterpEffects.choose (P := Expression) (m := EvalM) f store ty) opts st
-      = (match evalDefaultChoice f ty with
-         | some v => .ok v
-         | none => .error (evalHaltReason .nondetChoiceUnsupported), st) := by
-  simp only [InterpEffects.choose]
+      = (match opts.choicePolicy, evalDefaultChoice f ty with
+         | .pickDefault, some v => .ok v
+         | _, _ => .error (evalHaltReason .nondetChoiceUnsupported), st) := by
+  simp only [InterpEffects.choose, evalRun_read_bind]
   split <;> simp only [*] <;> rfl
 
 /-- A choice `EvalM` resolves passes the engine's value and type checks; the state is unchanged. -/

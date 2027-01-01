@@ -189,7 +189,7 @@ theorem eval_eraseMetadata_invariant
     · exact LExpr.substFvarsFromEnv_eraseMetadata_congr env e₁ e₂ h_eM
   | succ n' ih =>
     simp only [LExpr.eval, LExpr.List_map_fst_map_eval,
-      LExpr.List_all_snd_isValueTrue_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
+      LExpr.List_all_snd_isFull_map_eval, LExpr.combineEvalResValueFlag_eq_pair]
     rw [isValue_eraseMetadata_eq F e₁ e₂ h_eM]
     split
     · exact h_eM

@@ -170,13 +170,17 @@ structure Env where
       property summary without consulting the label. -/
   assertFailures : List (String × Expression.Expr × Imperative.MetaData Expression) := []
   /-- When `true`, concrete execution treats `assume` statements as no-ops
-      instead of enforcing them. See `EvalContext.ignoreAssume`. -/
+      instead of enforcing them. See `Statement.Command.runCall`. -/
   ignoreAssumes : Bool := false
-  /-- The fresh values that concrete execution gave the outputs of calls run as their contract
-      (to abstract procedures, and to opaque ones under `CallMode.contract`), each with the kind of
-      the procedure (`abstract` or `opaque`), the procedure and the output it was havocked for, so
-      that an error about a condition that reads one can name the call. -/
+  /-- Calls run as their contract whose outputs got fresh values, with the kind of the
+      procedure, the procedure and the output. Concrete execution (`Statement.Command.runCall`)
+      does not write it. -/
   havocOrigins : List (CoreIdent × String × String × String) := []
+  /-- When `true`, concrete execution gives a value the program leaves unspecified (a
+      nondeterministic choice, an integer division by zero, a destructor of another constructor)
+      the default of its type and goes on; when `false`, it stops before it reads one. See
+      `Statement.Command.runCall`. -/
+  pickDefaults : Bool := false
 
 def Env.init (empty_factory:=false): Env :=
   let σ := Lambda.LState.init
@@ -204,7 +208,7 @@ instance : ToFormat Env where
   format s :=
     let { error, program := _, exprEnv, datatypes, distinct := _, pathConditions, warnings,
           deferred, pathCap := _, collectAllAssertFailures := _, assertFailures := _,
-          ignoreAssumes := _, havocOrigins := _ } := s
+          ignoreAssumes := _, havocOrigins := _, pickDefaults := _ } := s
     format f!"Error:{Format.line}{error}{Format.line}\
               Expression Env:{Format.line}{exprEnv}{Format.line}\
               Datatypes:{Format.line}{datatypes}{Format.line}\
@@ -308,6 +312,8 @@ def Env.genVar (x : Expression.Ident) (E : Env) : Expression.Ident × Env :=
   let (var, σ) := Env.genVar' name E.exprEnv
   (var, { E with exprEnv := σ })
 
+/-- Fresh identifiers for the names `xs`, in order, from the state `σ` (`Env.genVar'`): the
+    variables a call's results are bound to. -/
 def Env.genVars (xs : List String) (σ : Lambda.LState CoreLParams) : (List CoreIdent × Lambda.LState CoreLParams) :=
   match xs with
   | [] => ([], σ)
